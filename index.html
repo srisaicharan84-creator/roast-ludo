@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roast Ludo Royale</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <!-- TOP NAVBAR -->
+  <header class="topbar">
+    <div class="brand">🎲 ROAST LUDO <span>ROYALE</span></div>
+    <div id="userBadge" class="user-badge hidden">
+      <img id="navAvatar" src="" alt="avatar" />
+      <span id="navName"></span>
+      <span id="adminTag" class="admin-pill hidden">ADMIN</span>
+      <button id="btnAdminPanel" class="btn-sm hidden">Admin Control</button>
+      <button id="btnExitGame" class="btn-sm danger hidden">Exit Match</button>
+      <button id="btnLogout" class="btn-sm danger">Logout</button>
+    </div>
+  </header>
+
+  <!-- VIEW 1: SIMPLE LOGIN / SELF-REGISTER -->
+  <main id="authView" class="container">
+    <div class="card auth-card">
+      <div class="tabs">
+        <button class="tab active" data-tab="login">Player Login</button>
+        <button class="tab" data-tab="register">Join Squad (New)</button>
+      </div>
+
+      <form id="loginForm">
+        <label>Your Name / Username</label>
+        <input type="text" id="loginUser" placeholder="Enter your name" required />
+        <label>4-Digit PIN</label>
+        <input type="password" id="loginPin" maxlength="4" pattern="\d{4}" placeholder="••••" required />
+        <button type="submit" class="btn-primary">Enter Arena</button>
+      </form>
+
+      <form id="registerForm" class="hidden">
+        <label>Your Display Name</label>
+        <input type="text" id="regUser" placeholder="e.g. Alex" required />
+        <label>Choose 4-Digit PIN</label>
+        <input type="password" id="regPin" maxlength="4" pattern="\d{4}" placeholder="1234" required />
+        <label>Upload Your Token Photo</label>
+        <input type="file" id="regPhoto" accept="image/*" required />
+
+        <label>⚔️ Hunter Line (When YOU kill someone)</label>
+        <input type="text" id="regHunter" maxlength="70" placeholder="Back to spawn, rookie!" required />
+
+        <label>💀 Victim Line (When SOMEONE kills you)</label>
+        <input type="text" id="regVictim" maxlength="70" placeholder="Pure luck! My Wi-Fi lagged!" required />
+
+        <label>🏁 Destination Line (When your token enters home)</label>
+        <input type="text" id="regGoal" maxlength="70" placeholder="Safe inside! Catch me if you can!" required />
+
+        <label>🏆 Win Line (When YOU win the match)</label>
+        <input type="text" id="regWin" maxlength="70" placeholder="Bow down to the Ludo King!" required />
+
+        <label>😭 Lose Line (When YOU lose the match)</label>
+        <input type="text" id="regLose" maxlength="70" placeholder="The dice were rigged, rematch now!" required />
+
+        <button type="submit" class="btn-primary">Create My Token</button>
+      </form>
+      <p id="authMsg" class="msg"></p>
+    </div>
+  </main>
+
+  <!-- VIEW 2: ADMIN CONTROL DASHBOARD -->
+  <section id="adminView" class="container hidden">
+    <div class="card">
+      <div class="row-between">
+        <h2>🛡️ Admin Squad Control</h2>
+        <button id="btnBackToLobby" class="btn-sm">← Back to Lobby</button>
+      </div>
+      <p class="sub">Add friends manually, inspect PINs, or remove players.</p>
+
+      <form id="adminAddForm" class="grid-form">
+        <input type="text" id="admName" placeholder="Friend's Name" required />
+        <input type="text" id="admPin" maxlength="4" placeholder="4-Digit PIN" required />
+        <input type="file" id="admPhoto" accept="image/*" required />
+        <input type="text" id="admHunter" placeholder="⚔️ Hunter Line (on kill)" required />
+        <input type="text" id="admVictim" placeholder="💀 Victim Line (on death)" required />
+        <input type="text" id="admGoal" placeholder="🏁 Destination Line (token home)" required />
+        <input type="text" id="admWin" placeholder="🏆 Win Line (victory)" required />
+        <input type="text" id="admLose" placeholder="😭 Lose Line (defeat)" required />
+        <button type="submit" class="btn-primary">+ Add Friend</button>
+      </form>
+
+      <div id="adminRosterList" class="roster-grid"></div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: MULTI-ROOM LOBBY -->
+  <section id="lobbyView" class="container hidden">
+    <div class="card">
+      <div class="row-between">
+        <h2>Match Setup</h2>
+        <div class="mode-switch">
+          <button class="mode-btn active" data-mode="4">4-Player Classic</button>
+          <button class="mode-btn" data-mode="6">6-Player Hex Star</button>
+        </div>
+      </div>
+
+      <!-- EDIT ALL 5 SENTENCES & PHOTO ANYTIME -->
+      <details id="editProfileDrawer" class="profile-drawer">
+        <summary>✏️ Edit My Photo & Custom Sentences (Kill / Death / Home / Win / Lose)</summary>
+        <form id="selfUpdateForm" class="edit-sentences-form">
+          <div class="field-group">
+            <label>Update Photo (optional)</label>
+            <input type="file" id="updPhoto" accept="image/*" />
+          </div>
+          <div class="field-group">
+            <label>⚔️ Hunter Line (On Kill)</label>
+            <input type="text" id="updHunter" maxlength="70" placeholder="Hunter line" />
+          </div>
+          <div class="field-group">
+            <label>💀 Victim Line (On Death)</label>
+            <input type="text" id="updVictim" maxlength="70" placeholder="Victim line" />
+          </div>
+          <div class="field-group">
+            <label>🏁 Destination Line (Token Enters Home)</label>
+            <input type="text" id="updGoal" maxlength="70" placeholder="Destination line" />
+          </div>
+          <div class="field-group">
+            <label>🏆 Win Line (Match Victory)</label>
+            <input type="text" id="updWin" maxlength="70" placeholder="Win line" />
+          </div>
+          <div class="field-group">
+            <label>😭 Lose Line (Match Defeat)</label>
+            <input type="text" id="updLose" maxlength="70" placeholder="Lose line" />
+          </div>
+          <button type="submit" class="btn-primary">💾 Save All Sentences</button>
+        </form>
+      </details>
+
+      <!-- ACTIVE ROOMS DIRECTORY -->
+      <div class="rooms-directory">
+        <div class="row-between">
+          <h3>🏟️ Active Squad Rooms</h3>
+          <button id="btnNewRoomModal" class="btn-primary">+ Create New Room</button>
+        </div>
+        <div id="activeRoomsList" class="rooms-grid"></div>
+      </div>
+
+      <!-- CURRENT ROOM RESERVATION BAR -->
+      <div id="currentRoomPanel" class="room-bar hidden">
+        <div>
+          <strong id="roomTitleDisplay">Room: ---</strong>
+          <small class="sub" style="display:block;">Seats reserved here lock friends from double-booking in other rooms.</small>
+        </div>
+        <button id="btnLeaveRoom" class="btn-sm danger">Leave / Close Room</button>
+      </div>
+
+      <!-- SEAT CONFIGURATOR -->
+      <div id="seatsContainer" class="seats-grid"></div>
+
+      <button id="btnStartMatch" class="btn-primary big">🎲 Start Ludo Match</button>
+    </div>
+  </section>
+
+  <!-- VIEW 4: CLEAN BOARD-ONLY ARENA WITH CORNER DICE SQUARES -->
+  <section id="gameView" class="arena hidden">
+    <div class="board-stage">
+      <div id="diceLayer" class="dice-layer"></div>
+      <div id="goalToast" class="goal-toast hidden">
+        <img id="goalToastImg" src="" alt="" />
+        <div>
+          <strong id="goalToastName"></strong>
+          <p id="goalToastQuote"></p>
+        </div>
+      </div>
+      <div class="board-wrap">
+        <canvas id="ludoCanvas" width="750" height="750"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- DUAL-BANTER CAPTURE CLASH OVERLAY -->
+  <div id="clashOverlay" class="clash-overlay hidden">
+    <div class="clash-card">
+      <div class="fighter hunter-side">
+        <div class="golden-halo">
+          <img id="clashHunterImg" src="" alt="Hunter" />
+        </div>
+        <span class="tag gold">⚔️ HUNTER</span>
+        <h3 id="clashHunterName"></h3>
+        <p id="clashHunterQuote" class="quote gold-text"></p>
+      </div>
+
+      <div class="vs-badge">KO!</div>
+
+      <div class="fighter victim-side">
+        <div class="blood-splatter">
+          <img id="clashVictimImg" src="" alt="Victim" />
+        </div>
+        <span class="tag red">💀 CAPTURED</span>
+        <h3 id="clashVictimName"></h3>
+        <p id="clashVictimQuote" class="quote red-text"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- VICTORY & DEFEAT PODIUM OVERLAY -->
+  <div id="podiumOverlay" class="clash-overlay hidden">
+    <div class="podium-card">
+      <h2>🏆 MATCH FINISHED! 🏆</h2>
+      <div class="winner-box">
+        <div class="golden-halo">
+          <img id="winAvatar" src="" alt="Winner" />
+        </div>
+        <h3 id="winName" class="gold-text"></h3>
+        <p id="winQuote" class="quote gold-text"></p>
+      </div>
+
+      <div id="losersList" class="losers-grid"></div>
+
+      <button id="btnPodiumExit" class="btn-primary big">Return to Lobby</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
