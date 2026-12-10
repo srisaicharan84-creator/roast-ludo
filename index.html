@@ -21,9 +21,26 @@
     </div>
   </header>
 
-  <!-- VIEW 1: SIMPLE LOGIN / SELF-REGISTER -->
+  <!-- LIVE IN-APP ROOM INVITE POPUP -->
+  <div id="inviteAlert" class="invite-alert hidden">
+    <img id="invAlertAvatar" src="" alt="" />
+    <div class="inv-alert-body">
+      <strong id="invAlertTitle">Squad Invite!</strong>
+      <p id="invAlertText" class="sub" style="margin:2px 0 0;"></p>
+    </div>
+    <div class="inv-alert-actions">
+      <button id="btnAcceptInvite" class="btn-primary">Join Room</button>
+      <button id="btnDismissInvite" class="btn-sm">Ignore</button>
+    </div>
+  </div>
+
+  <!-- VIEW 1: SIMPLE LOGIN / SELF-REGISTER + CHECK REGISTERED PLAYERS -->
   <main id="authView" class="container">
     <div class="card auth-card">
+      <div id="pendingRoomNotice" class="room-notice hidden">
+        🎟️ You were invited to join room <strong id="pendingRoomCode"></strong>! Log in or create your token to enter.
+      </div>
+
       <div class="tabs">
         <button class="tab active" data-tab="login">Player Login</button>
         <button class="tab" data-tab="register">Join Squad (New)</button>
@@ -63,6 +80,13 @@
         <button type="submit" class="btn-primary">Create My Token</button>
       </form>
       <p id="authMsg" class="msg"></p>
+
+      <!-- PRE-LOGIN REGISTERED PLAYER SEARCH -->
+      <div class="auth-search-box">
+        <label>🔍 Check Who Already Registered (Search Name)</label>
+        <input type="text" id="authPlayerSearch" placeholder="Type a friend's name to check..." />
+        <div id="authSearchResults" class="mini-roster-list"></div>
+      </div>
     </div>
   </main>
 
@@ -133,6 +157,23 @@
           <button type="submit" class="btn-primary">💾 Save All Sentences</button>
         </form>
       </details>
+
+      <!-- FIND & INVITE FRIENDS DIRECTORY -->
+      <div class="squad-finder-box">
+        <div class="row-between">
+          <div>
+            <h3>📨 Find & Invite Squad Members</h3>
+            <small class="sub" id="squadCountSummary">Loading registered players...</small>
+          </div>
+          <div class="invite-share-btns">
+            <button id="btnCopyInviteLink" class="btn-sm">📋 Copy Invite Link</button>
+            <button id="btnWhatsappInvite" class="btn-sm whatsapp-btn">💬 WhatsApp Invite</button>
+          </div>
+        </div>
+
+        <input type="text" id="lobbyPlayerSearch" placeholder="🔍 Search registered players by name..." style="margin-top:10px;" />
+        <div id="lobbyRosterResults" class="squad-search-grid"></div>
+      </div>
 
       <!-- ACTIVE ROOMS DIRECTORY -->
       <div class="rooms-directory">
