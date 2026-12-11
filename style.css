@@ -113,15 +113,30 @@ input, select {
 .conflict-banner { background: #450a0a; border: 1px solid #ef4444; color: #fecaca; padding: 8px; border-radius: 8px; font-size: 0.82rem; }
 .msg { color: #fca5a5; font-size: 0.9rem; margin-top: 8px; }
 
-/* CLEAN BOARD STAGE & RESPONSIVE CORNER PIP DICE SQUARES */
+/* ARENA + LIVE WINNING PROBABILITY BAR */
 .arena {
-  display: flex; justify-content: center; align-items: center;
-  min-height: calc(100vh - 64px); padding: 14px;
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 10px;
+  min-height: calc(100vh - 64px); padding: 10px;
 }
+
+.win-prob-hud {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  width: min(94vw, 720px);
+  background: #090d16; border: 1px solid #334155; border-radius: 12px;
+  padding: 8px 12px;
+}
+.prob-chip {
+  display: flex; align-items: center; gap: 7px;
+  background: #1e293b; border-radius: 99px; padding: 4px 10px 4px 5px;
+  border: 2px solid #475569; font-size: 0.8rem; font-weight: 800;
+}
+.prob-chip img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+.prob-pct { color: var(--gold); font-variant-numeric: tabular-nums; }
+
 .board-stage {
   position: relative;
-  width: min(92vw, 80vh, 720px);
-  height: min(92vw, 80vh, 720px);
+  width: min(92vw, 74vh, 680px);
+  height: min(92vw, 74vh, 680px);
 }
 .board-wrap {
   width: 100%; height: 100%;
@@ -148,18 +163,69 @@ canvas { width: 100%; height: 100%; display: block; border-radius: 10px; backgro
   transform: translate(-50%, -50%) scale(1.12);
 }
 
+/* FLOATING VOICE CALL + PUBLIC/PRIVATE CHAT DRAWER */
+.comms-fab {
+  position: fixed; bottom: 16px; right: 16px; z-index: 600;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff;
+  border: 2px solid var(--gold); border-radius: 99px;
+  padding: 10px 16px; font-weight: 800; font-size: 0.88rem;
+  box-shadow: 0 10px 25px rgba(0,0,0,0.6); cursor: pointer;
+  display: flex; align-items: center; gap: 6px;
+}
+.unread-badge {
+  background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 900;
+  padding: 1px 6px; border-radius: 99px;
+}
+
+.comms-drawer {
+  position: fixed; bottom: 68px; right: 16px; z-index: 650;
+  width: min(92vw, 350px);
+  background: #0f172a; border: 2px solid #475569; border-radius: 16px;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.8);
+  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.comms-header { display: flex; justify-content: space-between; align-items: center; }
+
+.voice-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 8px 10px;
+}
+.voice-status { display: flex; align-items: center; gap: 6px; }
+.voice-dot { width: 9px; height: 9px; border-radius: 50%; }
+.voice-dot.offline { background: #64748b; }
+.voice-dot.live { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+.voice-controls { display: flex; gap: 5px; }
+
+.chat-target-bar { display: flex; gap: 6px; }
+.chat-target-bar select { padding: 6px 8px; font-size: 0.82rem; }
+
+.chat-messages {
+  height: 190px; overflow-y: auto; background: #090d16;
+  border: 1px solid #334155; border-radius: 10px; padding: 8px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.chat-msg {
+  font-size: 0.82rem; line-height: 1.35; padding: 6px 8px;
+  border-radius: 8px; background: #1e293b; word-break: break-word;
+}
+.chat-msg.private-msg {
+  background: #2e1065; border-left: 3px solid #c084fc;
+}
+.chat-msg-meta { font-weight: 800; font-size: 0.74rem; margin-bottom: 2px; display: block; }
+
+.chat-input-row { display: flex; flex-direction: row; gap: 6px; }
+.chat-input-row input { padding: 8px 10px; font-size: 0.85rem; }
+.chat-input-row button { padding: 8px 12px; font-size: 0.85rem; }
+
 @media (max-width: 768px) {
   .topbar { padding: 10px 14px; }
   .brand { font-size: 1rem; }
   .arena { padding: 6px; }
   .board-stage {
-    width: min(96vw, 76vh);
-    height: min(96vw, 76vh);
+    width: min(96vw, 70vh);
+    height: min(96vw, 70vh);
   }
-  .corner-die-slot {
-    width: 46px;
-    height: 46px;
-  }
+  .corner-die-slot { width: 46px; height: 46px; }
   .pip { width: 7px; height: 7px; }
 }
 

@@ -34,7 +34,7 @@
     </div>
   </div>
 
-  <!-- VIEW 1: CLEAN LOGIN / SELF-REGISTER (NO EXPOSED NAMES) -->
+  <!-- VIEW 1: CLEAN LOGIN / SELF-REGISTER -->
   <main id="authView" class="container">
     <div class="card auth-card">
       <div id="pendingRoomNotice" class="room-notice hidden">
@@ -111,7 +111,6 @@
   <!-- VIEW 3: HOME HUB (SEARCH FRIEND + FRIENDS LIST + ROOM LOBBY) -->
   <section id="lobbyView" class="container hidden">
     <div class="card">
-      <!-- TOP HOME ACTION BUTTONS -->
       <div class="row-between">
         <h2>🎲 Squad Home</h2>
         <div class="home-nav-actions">
@@ -192,7 +191,7 @@
         <div id="activeRoomsList" class="rooms-grid"></div>
       </div>
 
-      <!-- ACTIVE ROOM LOBBY (VISIBLE ONLY AFTER CREATING OR JOINING A ROOM) -->
+      <!-- ACTIVE ROOM LOBBY -->
       <div id="currentRoomPanel" class="hidden">
         <div class="room-bar">
           <div>
@@ -209,8 +208,11 @@
     </div>
   </section>
 
-  <!-- VIEW 4: CLEAN BOARD-ONLY ARENA WITH CORNER DICE SQUARES -->
+  <!-- VIEW 4: BOARD ARENA + LIVE WIN PROBABILITY + VOICE & PUBLIC/PRIVATE CHAT -->
   <section id="gameView" class="arena hidden">
+    <!-- LIVE WINNING PROBABILITY BAR -->
+    <div id="winProbHud" class="win-prob-hud"></div>
+
     <div class="board-stage">
       <div id="diceLayer" class="dice-layer"></div>
       <div id="goalToast" class="goal-toast hidden">
@@ -223,6 +225,51 @@
       <div class="board-wrap">
         <canvas id="ludoCanvas" width="750" height="750"></canvas>
       </div>
+    </div>
+
+    <!-- FLOATING COMMS TOGGLE BUTTON (VOICE + CHAT) -->
+    <button id="btnToggleComms" class="comms-fab">
+      💬 Chat & 🎙️ Voice <span id="chatUnreadBadge" class="unread-badge hidden">0</span>
+    </button>
+
+    <!-- IN-GAME VOICE CALL + PUBLIC/PRIVATE CHAT DRAWER -->
+    <div id="commsDrawer" class="comms-drawer hidden">
+      <div class="comms-header">
+        <strong>🎙️ Squad Voice & Chat</strong>
+        <button id="btnCloseComms" class="btn-sm">✕</button>
+      </div>
+
+      <!-- LIVE AUDIO CALL BAR -->
+      <div class="voice-bar">
+        <div class="voice-status">
+          <span id="voiceDot" class="voice-dot offline"></span>
+          <small id="voiceStatusText">Voice Off</small>
+        </div>
+        <div class="voice-controls">
+          <button id="btnJoinVoice" class="btn-sm whatsapp-btn">🎙️ Join Voice</button>
+          <button id="btnMuteVoice" class="btn-sm hidden">🔊 Mute</button>
+          <button id="btnLeaveVoice" class="btn-sm danger hidden">End</button>
+        </div>
+      </div>
+      <div id="remoteAudioPool" class="hidden"></div>
+
+      <!-- PUBLIC / PRIVATE MESSAGE TARGET SELECTOR -->
+      <div class="chat-target-bar">
+        <select id="chatScopeSelect">
+          <option value="public">🌍 Public (Everyone in Room)</option>
+          <option value="private">🔒 Private Whisper</option>
+        </select>
+        <select id="chatRecipientSelect" class="hidden"></select>
+      </div>
+
+      <!-- CHAT MESSAGE FEED -->
+      <div id="chatMessagesBox" class="chat-messages"></div>
+
+      <!-- CHAT INPUT FORM -->
+      <form id="chatSendForm" class="chat-input-row">
+        <input type="text" id="chatTextInput" maxlength="160" placeholder="Trash talk or whisper..." autocomplete="off" />
+        <button type="submit" class="btn-primary">Send</button>
+      </form>
     </div>
   </section>
 
