@@ -926,17 +926,17 @@ function renderWinProbabilities() {
   const maxTotalSteps = homeGoal * 4;
 
   const rawScores = gameState.players.map(p => {
-    let score = 12; // Base baseline probability so early game starts balanced
+    let score = 12;
     p.tokens.forEach(pos => {
       if (pos === -1) {
         score += 0;
       } else if (pos === homeGoal) {
-        score += homeGoal * 1.45; // Finished token bonus
+        score += homeGoal * 1.45;
       } else if (pos >= gameState.trackTotal - 1) {
-        score += (pos + 1) * 1.25; // Safe home-stretch bonus
+        score += (pos + 1) * 1.25;
       } else {
         score += (pos + 1);
-        if (isTokenOnSafeStar(p, pos)) score += 6; // Protected star bonus
+        if (isTokenOnSafeStar(p, pos)) score += 6;
       }
     });
     return Math.max(4, (score / maxTotalSteps) * 100 + 8);
@@ -945,7 +945,6 @@ function renderWinProbabilities() {
   const sum = rawScores.reduce((a, b) => a + b, 0) || 1;
   const percents = rawScores.map(s => Math.round((s / sum) * 100));
 
-  // Ensure percentages sum cleanly to 100%
   const diff = 100 - percents.reduce((a, b) => a + b, 0);
   if (percents.length > 0) percents[0] += diff;
 
@@ -1022,7 +1021,6 @@ document.getElementById('chatSendForm').onsubmit = (e) => {
 };
 
 function receiveChatMessage(payload) {
-  // Filter private messages strictly to sender and intended recipient
   if (payload.scope === 'private' && payload.toId !== currentUser?.id && payload.fromId !== currentUser?.id) {
     return;
   }
@@ -1071,7 +1069,6 @@ document.getElementById('btnJoinVoice').onclick = async () => {
     isMicMuted = false;
     updateVoiceUI(true);
 
-    // Announce presence so existing peers initiate WebRTC offer
     broadcastRoomEvent('rtc_signal', {
       type: 'voice_join',
       fromId: currentUser.id
@@ -1157,7 +1154,7 @@ function createPeerConnection(remotePeerId) {
 async function handleRtcSignal(payload) {
   if (!currentUser || payload.fromId === currentUser.id) return;
   if (payload.targetId && payload.targetId !== currentUser.id) return;
-  if (!localAudioStream) return; // Only connect if local user joined voice
+  if (!localAudioStream) return;
 
   if (payload.type === 'voice_join') {
     const pc = createPeerConnection(payload.fromId);
@@ -1394,13 +1391,11 @@ function getMovableTokens(player, roll) {
     .map(t => t.idx);
 }
 
-// HUNTER-KILLER SMART BOT AI: Hunts nearby players, deploys multiple tokens & chases targets
 function chooseSmartBotToken(bot, movable, roll) {
   const trackTotal = gameState.trackTotal;
   const homeGoal = trackTotal + 4;
   const activeCount = bot.tokens.filter(pos => pos >= 0 && pos < homeGoal).length;
 
-  // Helper to collect all opponent global tiles on main track
   const enemyGlobalTiles = [];
   gameState.players.forEach(other => {
     if (other === bot) return;
@@ -1419,39 +1414,33 @@ function chooseSmartBotToken(bot, movable, roll) {
     const nextPos = curPos === -1 ? 0 : curPos + roll;
     let score = 0;
 
-    // 1. Entering final destination home
     if (nextPos === homeGoal) {
       score += 500;
     }
 
-    // 2. Deploying a new token out of yard on a 6 so bot plays multiple tokens simultaneously
     if (curPos === -1 && roll === 6) {
       score += activeCount === 0 ? 450 : activeCount < 3 ? 240 : 120;
     }
 
-    // 3. Direct Kill on a nearby opponent (highest priority)
     if (nextPos < trackTotal - 1) {
       const nextGlobal = (bot.startOffset + nextPos) % trackTotal;
       if (!SAFE_TILES.includes(nextGlobal) && enemyGlobalTiles.includes(nextGlobal)) {
-        score += 1200; // Instant kill priority!
+        score += 1200;
       }
 
-      // 4. Stalking / chasing an enemy that is 1 to 6 tiles ahead of nextGlobal
       for (const eTile of enemyGlobalTiles) {
         if (SAFE_TILES.includes(eTile)) continue;
         const distAhead = (eTile - nextGlobal + trackTotal) % trackTotal;
         if (distAhead >= 1 && distAhead <= 6) {
-          score += (7 - distAhead) * 45; // Closer to prey = higher score
+          score += (7 - distAhead) * 45;
         }
       }
 
-      // 5. Landing on a protected Star square
       if (SAFE_TILES.includes(nextGlobal)) {
         score += 110;
       }
     }
 
-    // 6. Escaping danger if an enemy is currently 1..6 tiles behind curPos
     if (curPos >= 0 && curPos < trackTotal - 1) {
       const curGlobal = (bot.startOffset + curPos) % trackTotal;
       if (!SAFE_TILES.includes(curGlobal)) {
@@ -1463,7 +1452,6 @@ function chooseSmartBotToken(bot, movable, roll) {
       }
     }
 
-    // 7. Gentle forward progress tie-breaker
     score += nextPos * 0.5;
 
     if (score > bestScore) {

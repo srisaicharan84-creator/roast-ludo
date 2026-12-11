@@ -17,7 +17,11 @@ body { margin: 0; background: var(--bg); color: var(--text); }
   display: flex; justify-content: space-between; align-items: center;
   padding: 12px 24px; background: #090d16; border-bottom: 1px solid #334155;
 }
-.brand { font-weight: 900; font-size: 1.2rem; letter-spacing: 1px; }
+.brand {
+  display: flex; align-items: center; gap: 10px;
+  font-weight: 900; font-size: 1.2rem; letter-spacing: 1px;
+}
+.brand-logo { width: 36px; height: 36px; object-fit: contain; }
 .brand span { color: var(--gold); }
 .user-badge { display: flex; align-items: center; gap: 10px; }
 .user-badge img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; border: 2px solid var(--gold); }
@@ -220,6 +224,7 @@ canvas { width: 100%; height: 100%; display: block; border-radius: 10px; backgro
 @media (max-width: 768px) {
   .topbar { padding: 10px 14px; }
   .brand { font-size: 1rem; }
+  .brand-logo { width: 30px; height: 30px; }
   .arena { padding: 6px; }
   .board-stage {
     width: min(96vw, 70vh);
