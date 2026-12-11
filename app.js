@@ -20,19 +20,19 @@ const COLORS_6 = [
 ];
 
 const DICE_POSITIONS_4 = [
-  { left: '-6%', top: '8%' },
-  { left: '106%', top: '8%' },
-  { left: '106%', top: '92%' },
-  { left: '-6%', top: '92%' }
+  { left: '8%', top: '8%' },
+  { left: '92%', top: '8%' },
+  { left: '92%', top: '92%' },
+  { left: '8%', top: '92%' }
 ];
 
 const DICE_POSITIONS_6 = [
-  { left: '22%', top: '-5%' },
-  { left: '78%', top: '-5%' },
-  { left: '105%', top: '50%' },
-  { left: '78%', top: '105%' },
-  { left: '22%', top: '105%' },
-  { left: '-5%', top: '50%' }
+  { left: '22%', top: '6%' },
+  { left: '78%', top: '6%' },
+  { left: '94%', top: '50%' },
+  { left: '78%', top: '94%' },
+  { left: '22%', top: '94%' },
+  { left: '6%', top: '50%' }
 ];
 
 const PIP_PATTERNS = {
@@ -85,17 +85,46 @@ function renderPipDieHTML(value, isRolling = false) {
   return `<div class="pip-die ${isRolling ? 'rolling' : ''}">${cells}</div>`;
 }
 
-// Check URL invite parameter on initial page load & preload registered list
-(async function initPage() {
+// Show invite notice on login screen if opened via ?room= link (no player names exposed)
+(function initPage() {
   if (pendingInviteRoomCode) {
     document.getElementById('pendingRoomNotice')?.classList.remove('hidden');
     const codeEl = document.getElementById('pendingRoomCode');
     if (codeEl) codeEl.textContent = pendingInviteRoomCode;
   }
-  await refreshPlayers();
 })();
 
-// --- 1. AUTH, SELF-REGISTRATION & PRE-LOGIN PLAYER SEARCH ---
+// --- 1. FRIENDS STORAGE HELPERS (SAVED + PREVIOUSLY PLAYED) ---
+function getSavedFriendIds() {
+  if (!currentUser) return [];
+  try {
+    return JSON.parse(localStorage.getItem(`roast_friends_${currentUser.id}`) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function addSavedFriendId(friendId) {
+  if (!currentUser || !friendId || friendId === currentUser.id) return;
+  const current = getSavedFriendIds();
+  if (!current.includes(friendId)) {
+    current.push(friendId);
+    localStorage.setItem(`roast_friends_${currentUser.id}`, JSON.stringify(current));
+    updateFriendsCountBadge();
+  }
+}
+
+function getKnownFriendsList() {
+  const ids = getSavedFriendIds();
+  return allPlayers.filter(p => ids.includes(p.id));
+}
+
+function updateFriendsCountBadge() {
+  const badge = document.getElementById('friendsCount');
+  if (badge) badge.textContent = getKnownFriendsList().length;
+}
+
+// --- 2. AUTH & SELF-REGISTRATION ---
 document.querySelectorAll('.tab').forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
@@ -105,48 +134,6 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.getElementById('registerForm').classList.toggle('hidden', isLogin);
   };
 });
-
-const authSearchInput = document.getElementById('authPlayerSearch');
-if (authSearchInput) {
-  authSearchInput.oninput = (e) => renderAuthSearchResults(e.target.value.trim());
-}
-
-function renderAuthSearchResults(query = '') {
-  const box = document.getElementById('authSearchResults');
-  if (!box) return;
-  box.innerHTML = '';
-
-  const filtered = query
-    ? allPlayers.filter(p => p.username.toLowerCase().includes(query.toLowerCase()))
-    : allPlayers.slice(0, 6);
-
-  if (filtered.length === 0) {
-    box.innerHTML = `<small class="sub">No registered player matching "${query}". Switch to "Join Squad (New)" above!</small>`;
-    return;
-  }
-
-  filtered.forEach(p => {
-    const avail = getPlayerAvailability(p);
-    const row = document.createElement('div');
-    row.className = 'mini-player-row';
-    row.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;">
-        <img src="${p.avatar_url}" alt="${p.username}" />
-        <div>
-          <strong style="font-size:0.86rem;">${p.username}</strong>
-          <span class="status-pill ${avail.state === 'free' ? 'status-free' : avail.state === 'busy' ? 'status-busy' : 'status-offline'}" style="margin-left:4px;">${avail.label}</span>
-        </div>
-      </div>
-      <button type="button" class="btn-sm">Fill Login</button>
-    `;
-    row.querySelector('button').onclick = () => {
-      document.querySelector('.tab[data-tab="login"]').click();
-      document.getElementById('loginUser').value = p.username;
-      document.getElementById('loginPin').focus();
-    };
-    box.appendChild(row);
-  });
-}
 
 async function uploadAvatar(file, username) {
   const ext = file.name.split('.').pop();
@@ -219,7 +206,7 @@ async function enterApp(user) {
   await refreshRooms();
   startPresenceHeartbeat();
   setupRealtimeInvites();
-  initSeats();
+  updateFriendsCountBadge();
   showView('lobbyView');
 
   if (pendingInviteRoomCode) {
@@ -252,7 +239,175 @@ function showView(viewId) {
 
 document.getElementById('btnLogout').onclick = () => location.reload();
 
-// --- 2. FIND & INVITE FRIENDS ---
+// --- 3. HOME PAGE BUTTONS: SEARCH FRIEND (BLANK UNTIL TYPED) & FRIENDS LIST ---
+document.getElementById('btnToggleSearchFriend').onclick = () => {
+  const searchPanel = document.getElementById('searchFriendPanel');
+  const friendsPanel = document.getElementById('friendsListPanel');
+  friendsPanel.classList.add('hidden');
+  searchPanel.classList.toggle('hidden');
+  if (!searchPanel.classList.contains('hidden')) {
+    const inp = document.getElementById('lobbyPlayerSearch');
+    inp.value = '';
+    renderLobbySquadSearch('');
+    inp.focus();
+  }
+};
+
+document.getElementById('btnCloseSearchPanel').onclick = () => {
+  document.getElementById('searchFriendPanel').classList.add('hidden');
+};
+
+document.getElementById('btnToggleFriendsList').onclick = () => {
+  const friendsPanel = document.getElementById('friendsListPanel');
+  const searchPanel = document.getElementById('searchFriendPanel');
+  searchPanel.classList.add('hidden');
+  friendsPanel.classList.toggle('hidden');
+  if (!friendsPanel.classList.contains('hidden')) {
+    renderMyFriendsList();
+  }
+};
+
+document.getElementById('btnCloseFriendsPanel').onclick = () => {
+  document.getElementById('friendsListPanel').classList.add('hidden');
+};
+
+document.getElementById('lobbyPlayerSearch').oninput = (e) => {
+  renderLobbySquadSearch(e.target.value.trim());
+};
+
+// Strictly DO NOT display any names until user enters text
+function renderLobbySquadSearch(query = '') {
+  const grid = document.getElementById('lobbyRosterResults');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  if (!query) {
+    grid.innerHTML = `<p class="sub">Type a friend's name above to search.</p>`;
+    return;
+  }
+
+  const filtered = allPlayers.filter(p =>
+    p.id !== currentUser?.id &&
+    p.username.toLowerCase().includes(query.toLowerCase())
+  );
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `<p class="sub">No player found matching "${query}". Share your invite link so they can create an account!</p>`;
+    return;
+  }
+
+  const savedIds = getSavedFriendIds();
+
+  filtered.forEach(p => {
+    const avail = getPlayerAvailability(p);
+    const isAlreadyFriend = savedIds.includes(p.id);
+    const card = document.createElement('div');
+    card.className = 'squad-member-card';
+    card.innerHTML = `
+      <div class="squad-member-left">
+        <img src="${p.avatar_url}" alt="${p.username}" />
+        <div style="overflow:hidden;">
+          <div class="squad-member-name">${p.username}</div>
+          <span class="status-pill ${avail.state === 'free' ? 'status-free' : avail.state === 'busy' ? 'status-busy' : 'status-offline'}">${avail.label}</span>
+        </div>
+      </div>
+      <div class="member-card-actions">
+        ${isAlreadyFriend ? '' : `<button type="button" class="btn-sm btn-add-friend">+ Friend</button>`}
+        <button type="button" class="btn-sm btn-invite-friend">📨 Invite</button>
+      </div>
+    `;
+
+    const addBtn = card.querySelector('.btn-add-friend');
+    if (addBtn) {
+      addBtn.onclick = () => {
+        addSavedFriendId(p.id);
+        renderLobbySquadSearch(query);
+        renderSeats();
+      };
+    }
+
+    card.querySelector('.btn-invite-friend').onclick = async () => {
+      addSavedFriendId(p.id);
+      await handleInviteFriendAction(p);
+    };
+
+    grid.appendChild(card);
+  });
+}
+
+function renderMyFriendsList() {
+  const grid = document.getElementById('myFriendsGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+
+  const friends = getKnownFriendsList();
+  if (friends.length === 0) {
+    grid.innerHTML = `<p class="sub">No friends added yet. Click "🔍 Search Friend" to find and add friends!</p>`;
+    return;
+  }
+
+  friends.forEach(p => {
+    const avail = getPlayerAvailability(p);
+    const card = document.createElement('div');
+    card.className = 'squad-member-card';
+    card.innerHTML = `
+      <div class="squad-member-left">
+        <img src="${p.avatar_url}" alt="${p.username}" />
+        <div style="overflow:hidden;">
+          <div class="squad-member-name">${p.username}</div>
+          <span class="status-pill ${avail.state === 'free' ? 'status-free' : avail.state === 'busy' ? 'status-busy' : 'status-offline'}">${avail.label}</span>
+        </div>
+      </div>
+      <div class="member-card-actions">
+        <button type="button" class="btn-sm btn-invite-friend">📨 Invite</button>
+      </div>
+    `;
+
+    card.querySelector('.btn-invite-friend').onclick = () => handleInviteFriendAction(p);
+    grid.appendChild(card);
+  });
+}
+
+async function handleInviteFriendAction(targetPlayer) {
+  const avail = getPlayerAvailability(targetPlayer);
+
+  // Ensure a room exists before sending invitation
+  if (!activeRoomCode) {
+    await createNewRoom('Squad Room');
+  }
+
+  // Assign friend into an available seat in the room if not already seated
+  const existingSeat = seats.find(s => s.playerId === targetPlayer.id);
+  if (!existingSeat) {
+    const openSeat = seats.find(s => s.type === 'off');
+    if (openSeat) {
+      openSeat.type = avail.state === 'free' ? 'human' : 'bot';
+      openSeat.playerId = targetPlayer.id;
+      await syncRoomState();
+      renderSeats();
+    }
+  }
+
+  if (avail.state === 'free') {
+    await inviteChannel.send({
+      type: 'broadcast',
+      event: 'room_invite',
+      payload: {
+        targetId: targetPlayer.id,
+        fromId: currentUser.id,
+        fromName: currentUser.username,
+        fromAvatar: currentUser.avatar_url,
+        roomCode: activeRoomCode
+      }
+    });
+    alert(`📨 Live room invite sent to ${targetPlayer.username} for ${activeRoomCode}!`);
+  } else {
+    const link = getInviteUrl();
+    await navigator.clipboard.writeText(link);
+    alert(`${targetPlayer.username} is offline right now (added as 🤖 Bot in your room, or share this copied invite link so they can join live):\n${link}`);
+  }
+}
+
 function getInviteUrl() {
   const url = new URL(window.location.href);
   url.search = '';
@@ -260,84 +415,21 @@ function getInviteUrl() {
   return url.toString();
 }
 
-const btnCopyInvite = document.getElementById('btnCopyInviteLink');
-if (btnCopyInvite) {
-  btnCopyInvite.onclick = async () => {
-    const link = getInviteUrl();
-    await navigator.clipboard.writeText(link);
-    alert(activeRoomCode
-      ? `Room ${activeRoomCode} invite link copied!\n${link}`
-      : `Game invite link copied!\n${link}`);
-  };
-}
+document.getElementById('btnCopyInviteLink').onclick = async () => {
+  const link = getInviteUrl();
+  await navigator.clipboard.writeText(link);
+  alert(activeRoomCode
+    ? `Room ${activeRoomCode} invite link copied!\n${link}`
+    : `Game invite link copied!\n${link}`);
+};
 
-const btnWhatsappInvite = document.getElementById('btnWhatsappInvite');
-if (btnWhatsappInvite) {
-  btnWhatsappInvite.onclick = () => {
-    const link = getInviteUrl();
-    const msg = activeRoomCode
-      ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
-      : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
-  };
-}
-
-const lobbySearchInput = document.getElementById('lobbyPlayerSearch');
-if (lobbySearchInput) {
-  lobbySearchInput.oninput = (e) => renderLobbySquadSearch(e.target.value.trim());
-}
-
-function renderLobbySquadSearch(query = '') {
-  const grid = document.getElementById('lobbyRosterResults');
-  const summary = document.getElementById('squadCountSummary');
-  if (!grid) return;
-
-  const onlineCount = allPlayers.filter(p => getPlayerAvailability(p).state === 'free').length;
-  if (summary) {
-    summary.textContent = `${allPlayers.length} registered players (${onlineCount} online right now)`;
-  }
-
-  grid.innerHTML = '';
-  const filtered = query
-    ? allPlayers.filter(p => p.username.toLowerCase().includes(query.toLowerCase()))
-    : allPlayers;
-
-  if (filtered.length === 0) {
-    grid.innerHTML = `<p class="sub">No registered player named "${query}". Share the invite link so they can join!</p>`;
-    return;
-  }
-
-  filtered.forEach(p => {
-    const avail = getPlayerAvailability(p);
-    const isMe = currentUser && p.id === currentUser.id;
-    const card = document.createElement('div');
-    card.className = 'squad-member-card';
-    card.innerHTML = `
-      <div class="squad-member-left">
-        <img src="${p.avatar_url}" alt="${p.username}" />
-        <div style="overflow:hidden;">
-          <div class="squad-member-name">${p.username} ${isMe ? '(You)' : ''}</div>
-          <span class="status-pill ${avail.state === 'free' ? 'status-free' : avail.state === 'busy' ? 'status-busy' : 'status-offline'}">${avail.label}</span>
-        </div>
-      </div>
-      ${isMe ? '' : `<button type="button" class="btn-sm btn-invite-friend">${avail.state === 'free' ? '📨 Invite' : '📋 Link'}</button>`}
-    `;
-
-    const invBtn = card.querySelector('.btn-invite-friend');
-    if (invBtn) {
-      invBtn.onclick = async () => {
-        if (avail.state === 'free') {
-          await sendDirectLiveInvite(p);
-        } else {
-          const link = getInviteUrl();
-          await navigator.clipboard.writeText(link);
-          alert(`${p.username} is offline. Invite link copied so you can send it to them!`);
-        }
-      };
-    }
-    grid.appendChild(card);
-  });
-}
+document.getElementById('btnWhatsappInvite').onclick = () => {
+  const link = getInviteUrl();
+  const msg = activeRoomCode
+    ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
+    : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
+  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+};
 
 function setupRealtimeInvites() {
   if (inviteChannel) sb.removeChannel(inviteChannel);
@@ -345,43 +437,10 @@ function setupRealtimeInvites() {
   inviteChannel
     .on('broadcast', { event: 'room_invite' }, ({ payload }) => {
       if (!currentUser || payload.targetId !== currentUser.id) return;
+      if (payload.fromId) addSavedFriendId(payload.fromId);
       showIncomingInviteBanner(payload);
     })
     .subscribe();
-}
-
-async function sendDirectLiveInvite(targetPlayer) {
-  let roomCodeToUse = activeRoomCode;
-  let roomNameToUse = 'Squad Room';
-
-  if (!roomCodeToUse) {
-    roomCodeToUse = 'RM-' + Math.floor(100 + Math.random() * 900);
-    roomHostId = currentUser.id;
-    await sb.from('players').update({ active_room_code: roomCodeToUse }).eq('id', currentUser.id);
-    initSeats();
-    await sb.from('game_rooms').insert([{
-      room_code: roomCodeToUse,
-      room_name: roomNameToUse,
-      host_id: currentUser.id,
-      board_mode: boardMode,
-      status: 'lobby',
-      seats
-    }]);
-    enterRoom(roomCodeToUse, roomNameToUse, currentUser.id);
-  }
-
-  await inviteChannel.send({
-    type: 'broadcast',
-    event: 'room_invite',
-    payload: {
-      targetId: targetPlayer.id,
-      fromName: currentUser.username,
-      fromAvatar: currentUser.avatar_url,
-      roomCode: roomCodeToUse
-    }
-  });
-
-  alert(`📨 Live invite sent to ${targetPlayer.username} for room ${roomCodeToUse}!`);
 }
 
 function showIncomingInviteBanner(payload) {
@@ -401,14 +460,16 @@ function showIncomingInviteBanner(payload) {
   };
 }
 
-// --- 3. ADMIN CONTROL & SELF-UPDATE ---
+// --- 4. ADMIN CONTROL & SELF-UPDATE ---
 async function refreshPlayers() {
   const { data } = await sb.from('players').select('*').order('created_at', { ascending: true });
   allPlayers = data || [];
+  updateFriendsCountBadge();
   renderAdminRoster();
-  renderSeats();
-  renderAuthSearchResults(document.getElementById('authPlayerSearch')?.value.trim() || '');
-  renderLobbySquadSearch(document.getElementById('lobbyPlayerSearch')?.value.trim() || '');
+  if (activeRoomCode) renderSeats();
+  if (!document.getElementById('friendsListPanel')?.classList.contains('hidden')) {
+    renderMyFriendsList();
+  }
 }
 
 document.getElementById('btnAdminPanel').onclick = () => {
@@ -492,7 +553,7 @@ document.getElementById('selfUpdateForm').onsubmit = async (e) => {
   }
 };
 
-// --- 4. PRESENCE HEARTBEAT & MULTI-ROOM REALTIME SYNC ---
+// --- 5. PRESENCE HEARTBEAT & ROOM-FIRST LOBBY ---
 function startPresenceHeartbeat() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   const ping = async () => {
@@ -534,12 +595,18 @@ function renderActiveRooms() {
   if (!list) return;
   list.innerHTML = '';
 
-  if (activeRooms.length === 0) {
-    list.innerHTML = '<p class="sub">No active rooms right now. Create one to reserve your squad!</p>';
+  // Only show rooms where currentUser is host, already seated, or invited
+  const myRooms = activeRooms.filter(room =>
+    room.host_id === currentUser?.id ||
+    (room.seats || []).some(s => s.playerId === currentUser?.id)
+  );
+
+  if (myRooms.length === 0) {
+    list.innerHTML = '<p class="sub">No active room yet. Click "+ Create Room" to start a match with friends or friend bots!</p>';
     return;
   }
 
-  activeRooms.forEach(room => {
+  myRooms.forEach(room => {
     const memberNames = (room.seats || [])
       .filter(s => s.type !== 'off')
       .map(s => {
@@ -559,7 +626,7 @@ function renderActiveRooms() {
       </div>
       <small>Players: ${memberNames || 'Empty'}</small>
       <button class="btn-sm" data-enter="${room.room_code}">
-        ${room.status === 'playing' ? 'Spectate / Rejoin' : 'Enter Room'}
+        ${room.status === 'playing' ? 'Rejoin Match' : 'Enter Room'}
       </button>
     `;
     div.querySelector('[data-enter]').onclick = () => joinExistingRoom(room.room_code);
@@ -567,13 +634,25 @@ function renderActiveRooms() {
   });
 }
 
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    boardMode = Number(btn.dataset.mode);
+  };
+});
+
 document.getElementById('btnNewRoomModal').onclick = async () => {
-  const customName = prompt('Enter Room Name (e.g. Squad Room 2):', 'Squad Room') || 'Squad Room';
+  const customName = prompt('Enter Room Name (e.g. Squad Room):', 'Squad Room') || 'Squad Room';
+  await createNewRoom(customName);
+};
+
+async function createNewRoom(customName = 'Squad Room') {
   const code = 'RM-' + Math.floor(100 + Math.random() * 900);
   roomHostId = currentUser.id;
 
   await sb.from('players').update({ active_room_code: code }).eq('id', currentUser.id);
-  initSeats();
+  initSeatsForNewRoom();
 
   await sb.from('game_rooms').insert([{
     room_code: code,
@@ -585,16 +664,21 @@ document.getElementById('btnNewRoomModal').onclick = async () => {
   }]);
 
   enterRoom(code, customName, currentUser.id);
-};
+}
 
 async function joinExistingRoom(code) {
   const { data } = await sb.from('game_rooms').select('*').eq('room_code', code).single();
-  if (!data) return alert('Room closed.');
+  if (!data) return alert('Room closed or not found.');
   boardMode = data.board_mode;
   seats = data.seats || [];
   roomHostId = data.host_id;
 
-  // Auto-claim an empty or bot seat for the joining friend if not already seated as human
+  // Save all room participants into previously played friends list
+  seats.forEach(s => {
+    if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
+  });
+
+  // Auto-claim seat for the joining friend
   if (currentUser && !seats.some(s => s.playerId === currentUser.id && s.type === 'human')) {
     const existingBotSeat = seats.find(s => s.playerId === currentUser.id && s.type === 'bot');
     const openSeat = existingBotSeat || seats.find(s => s.type === 'off') || seats.find(s => s.type === 'bot');
@@ -608,7 +692,6 @@ async function joinExistingRoom(code) {
 
   enterRoom(data.room_code, data.room_name, data.host_id);
 
-  // If match is already underway, jump straight into the live board
   if (data.status === 'playing' && data.game_state?.players) {
     gameState = data.game_state;
     await preloadAvatars();
@@ -621,6 +704,7 @@ async function joinExistingRoom(code) {
 function enterRoom(code, name, hostId) {
   activeRoomCode = code;
   roomHostId = hostId || roomHostId;
+  document.getElementById('noRoomGateway').classList.add('hidden');
   document.getElementById('currentRoomPanel').classList.remove('hidden');
   document.getElementById('roomTitleDisplay').textContent = `${name} — Code: ${code}`;
   subscribeRoom(code);
@@ -637,6 +721,7 @@ document.getElementById('btnLeaveRoom').onclick = async () => {
   activeRoomCode = null;
   roomHostId = null;
   document.getElementById('currentRoomPanel').classList.add('hidden');
+  document.getElementById('noRoomGateway').classList.remove('hidden');
   await refreshPlayers();
   await refreshRooms();
 };
@@ -649,9 +734,11 @@ function subscribeRoom(code) {
   });
 
   activeRoomChannel
-    // Instant low-lag WebSocket broadcast events for live turns
     .on('broadcast', { event: 'match_started' }, async ({ payload }) => {
       gameState = payload.gameState;
+      gameState.players.forEach(pl => {
+        if (pl.playerId && pl.playerId !== currentUser?.id) addSavedFriendId(pl.playerId);
+      });
       document.getElementById('podiumOverlay').classList.add('hidden');
       await preloadAvatars();
       showView('gameView');
@@ -680,10 +767,12 @@ function subscribeRoom(code) {
       renderCornerDice();
       checkBotTurn();
     })
-    // Database fallback sync for lobby seats & late joiners
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `room_code=eq.${code}` }, async payload => {
       const room = payload.new;
       seats = room.seats;
+      seats.forEach(s => {
+        if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
+      });
       if (room.status === 'playing' && room.game_state?.players && !gameState) {
         gameState = room.game_state;
         await preloadAvatars();
@@ -699,11 +788,7 @@ function subscribeRoom(code) {
 
 function broadcastRoomEvent(event, payload) {
   if (!activeRoomChannel) return;
-  activeRoomChannel.send({
-    type: 'broadcast',
-    event,
-    payload
-  });
+  activeRoomChannel.send({ type: 'broadcast', event, payload });
 }
 
 async function syncRoomState() {
@@ -716,42 +801,39 @@ async function syncRoomState() {
   }).eq('room_code', activeRoomCode);
 }
 
-// --- 5. SEAT CONFIGURATOR ---
-document.querySelectorAll('.mode-btn').forEach(btn => {
-  btn.onclick = () => {
-    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    boardMode = Number(btn.dataset.mode);
-    initSeats();
-  };
-});
-
-function initSeats() {
-  const otherPlayers = allPlayers.filter(p => p.id !== currentUser?.id);
-  const uniquePool = currentUser ? [currentUser, ...otherPlayers] : [...allPlayers];
+// --- 6. ROOM SEAT CONFIGURATOR (USES ONLY SAVED FRIENDS / INVITED PLAYERS) ---
+function initSeatsForNewRoom() {
+  const knownFriends = getKnownFriendsList();
 
   seats = Array.from({ length: boardMode }, (_, idx) => {
-    if (idx === 0 && uniquePool[0]) {
-      return { seatIndex: 0, type: 'human', playerId: uniquePool[0].id };
+    if (idx === 0 && currentUser) {
+      return { seatIndex: 0, type: 'human', playerId: currentUser.id };
     }
-    if (uniquePool[idx]) {
-      const st = getPlayerAvailability(uniquePool[idx]).state;
+    const friend = knownFriends[idx - 1];
+    if (friend) {
       return {
         seatIndex: idx,
-        type: st === 'free' ? 'human' : 'bot',
-        playerId: uniquePool[idx].id
+        type: 'bot', // Defaults to friend's bot until invited friend joins live
+        playerId: friend.id
       };
     }
     return { seatIndex: idx, type: 'off', playerId: null };
   });
-  renderSeats();
 }
 
 function renderSeats() {
   const container = document.getElementById('seatsContainer');
-  if (!container) return;
+  if (!container || !activeRoomCode) return;
   container.innerHTML = '';
   const palette = boardMode === 6 ? COLORS_6 : COLORS_4;
+
+  // Pool is ONLY currentUser + saved/previously played friends + anyone currently seated
+  const seatedIds = seats.map(s => s.playerId).filter(Boolean);
+  const selectablePool = allPlayers.filter(p =>
+    p.id === currentUser?.id ||
+    getSavedFriendIds().includes(p.id) ||
+    seatedIds.includes(p.id)
+  );
 
   seats.forEach((seat, idx) => {
     const color = palette[idx];
@@ -761,7 +843,7 @@ function renderSeats() {
 
     const optionsHtml = [
       `<option value="">-- Select Friend --</option>`,
-      ...allPlayers.map(p => {
+      ...selectablePool.map(p => {
         const st = getPlayerAvailability(p);
         return `<option value="${p.id}" ${selectedPlayer?.id === p.id ? 'selected' : ''}>
           ${p.username} — ${st.label}
@@ -782,7 +864,7 @@ function renderSeats() {
           <option value="off" ${seat.type === 'off' ? 'selected' : ''}>🚫 Empty</option>
         </select>
       </div>
-      ${seat.type === 'off' ? `<p class="sub" style="margin:6px 0;">Empty seat</p>` : `
+      ${seat.type === 'off' ? `<p class="sub" style="margin:6px 0;">Empty seat (Invite a friend or choose Bot)</p>` : `
         <div class="row-between">
           ${selectedPlayer ? `<img class="seat-preview" src="${selectedPlayer.avatar_url}" alt="" />` : ''}
           <select class="seat-player">${optionsHtml}</select>
@@ -792,7 +874,6 @@ function renderSeats() {
             ⚠️ <strong>${selectedPlayer.username}</strong> is in <strong>${selectedPlayer.active_room_code}</strong>!
             <div class="row-between" style="margin-top:6px;">
               <button type="button" class="btn-sm btn-use-bot">🤖 Use Bot</button>
-              <button type="button" class="btn-sm btn-pick-free">Pick Free</button>
             </div>
           </div>
         ` : `<small class="status-pill ${avail.state === 'free' ? 'status-free' : avail.state === 'busy' ? 'status-busy' : 'status-offline'}">${avail.label}</small>`}
@@ -801,10 +882,9 @@ function renderSeats() {
 
     card.querySelector('.seat-type').onchange = async (e) => {
       seat.type = e.target.value;
-      if (seat.type !== 'off' && !seat.playerId && allPlayers[0]) {
-        seat.playerId = allPlayers[0].id;
+      if (seat.type !== 'off' && !seat.playerId && selectablePool[0]) {
+        seat.playerId = selectablePool[0].id;
       }
-      await reserveSeatPlayer(seat);
       await syncRoomState();
       renderSeats();
     };
@@ -813,7 +893,6 @@ function renderSeats() {
     if (playerSel) {
       playerSel.onchange = async (e) => {
         seat.playerId = e.target.value || null;
-        await reserveSeatPlayer(seat);
         await syncRoomState();
         renderSeats();
       };
@@ -828,37 +907,15 @@ function renderSeats() {
       };
     }
 
-    const freeBtn = card.querySelector('.btn-pick-free');
-    if (freeBtn) {
-      freeBtn.onclick = async () => {
-        const freeFriend = allPlayers.find(p => getPlayerAvailability(p).state === 'free' && !seats.some(s => s.playerId === p.id));
-        if (!freeFriend) return alert('No other free friends online right now!');
-        seat.playerId = freeFriend.id;
-        await reserveSeatPlayer(seat);
-        await syncRoomState();
-        renderSeats();
-      };
-    }
-
     container.appendChild(card);
   });
 }
 
-async function reserveSeatPlayer(seat) {
-  if (!activeRoomCode || !seat.playerId) return;
-  const target = allPlayers.find(p => p.id === seat.playerId);
-  if (!target) return;
-  if (seat.type === 'human' && !target.active_room_code) {
-    await sb.from('players').update({ active_room_code: activeRoomCode }).eq('id', target.id);
-  }
-}
-
-// --- 6. MULTIPLAYER TURN LOCK & REAL-TIME GAME ENGINE ---
+// --- 7. MULTIPLAYER TURN LOCK & REAL-TIME GAME ENGINE ---
 function isMyTurnToAct() {
   if (!gameState) return false;
   const active = gameState.players[gameState.turnIdx];
   if (!active || active.isBot) return false;
-  // In an online room, strictly verify that currentUser owns this seat's playerId
   if (activeRoomCode && currentUser) {
     return active.playerId === currentUser.id;
   }
@@ -871,10 +928,18 @@ function amIHostOrOffline() {
 }
 
 document.getElementById('btnStartMatch').onclick = async () => {
+  if (!activeRoomCode) {
+    return alert('Create or enter a room first!');
+  }
   const activeSeats = seats.filter(s => s.type !== 'off' && s.playerId);
   if (activeSeats.length < 2) {
-    return alert('Activate at least 2 seats (e.g., Seat 1 Red + Seat 2 Green) before starting!');
+    return alert('Activate at least 2 seats (invite a friend or pick a friend bot) before starting!');
   }
+
+  // Record all match participants in saved/previously played friends list
+  activeSeats.forEach(s => {
+    if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
+  });
 
   activeSeats.sort((a, b) => a.seatIndex - b.seatIndex);
   const palette = boardMode === 6 ? COLORS_6 : COLORS_4;
@@ -943,7 +1008,6 @@ function isTokenOnSafeStar(player, tokenPos) {
 function handleCornerDieTap(playerIdx) {
   if (!gameState || gameState.waitingForMove || gameState.isRolling || gameState.isAnimatingMove) return;
   if (playerIdx !== gameState.turnIdx) return;
-  // Block tapping another friend's die on your screen
   if (!isMyTurnToAct()) return;
   triggerDiceRoll(false);
 }
@@ -974,7 +1038,6 @@ function triggerDiceRoll(isBotAction = false) {
   const p = gameState.players[turnIdx];
   const roll = rollUnpredictableDie();
 
-  // Immediately broadcast the roll outcome so friend's device animates simultaneously
   broadcastRoomEvent('dice_rolled', { turnIdx, roll });
 
   gameState.isRolling = true;
@@ -991,11 +1054,9 @@ function triggerDiceRoll(isBotAction = false) {
     p.lastDice = roll;
     renderCornerDice();
 
-    // Only the active turn's owner (or room host for bots) decides the move/pass
     if (!isBotAction && !isMyTurnToAct()) return;
     if (isBotAction && !amIHostOrOffline()) return;
 
-    // Rule: Three 6s in a row = automatic pass
     if (roll === 6) {
       gameState.consecutiveSixes += 1;
       if (gameState.consecutiveSixes === 3) {
@@ -1014,21 +1075,18 @@ function triggerDiceRoll(isBotAction = false) {
       return;
     }
 
-    // Rule: All tokens in home yard & 6 came -> auto pull 1 token out
     const allInYard = p.tokens.every(pos => pos === -1);
     if (allInYard && roll === 6) {
       setTimeout(() => initiateTokenMove(movable[0]), 250);
       return;
     }
 
-    // Rule: Only 1 distinct token can move -> auto move steps
     const distinctMovablePositions = new Set(movable.map(idx => p.tokens[idx]));
     if (movable.length === 1 || distinctMovablePositions.size === 1) {
       setTimeout(() => initiateTokenMove(movable[0]), 250);
       return;
     }
 
-    // Multiple distinct tokens available -> let owner tap their choice
     gameState.waitingForMove = true;
     if (p.isBot) {
       setTimeout(() => {
@@ -1176,7 +1234,6 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
     showGoalToast(p);
   }
 
-  // Only the active device advances turns or triggers next bot roll
   if (isRemoteReplay) return;
 
   const delay = capturedSomeone ? 700 : 150;
@@ -1258,7 +1315,7 @@ function triggerDualBanterClash(hunter, victim) {
   setTimeout(() => overlay.classList.add('hidden'), 3000);
 }
 
-// --- 7. DESIGNATED CORNER DICE SQUARES ---
+// --- 8. DESIGNATED CORNER DICE SQUARES ---
 function renderCornerDice() {
   const layer = document.getElementById('diceLayer');
   if (!layer || !gameState) return;
@@ -1290,7 +1347,7 @@ function renderCornerDice() {
   });
 }
 
-// --- 8. BOARD DRAWING & GROUPED MULTI-TOKEN CLUSTERING ---
+// --- 9. BOARD DRAWING & GROUPED MULTI-TOKEN CLUSTERING ---
 const canvas = document.getElementById('ludoCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -1521,7 +1578,6 @@ function getBaseTileCoords(player, tokenIdx) {
   }
 }
 
-// Compute grouped cluster layout so multiple tokens in the same square sit side-by-side clearly
 function computeClusteredTokens() {
   const groups = {};
   const result = [];
@@ -1540,7 +1596,6 @@ function computeClusteredTokens() {
       };
       result.push(item);
 
-      // Only cluster tokens that are on the active track or home lane (not home yard)
       if (tokenPos >= 0) {
         const key = `${Math.round(base.x)}_${Math.round(base.y)}`;
         if (!groups[key]) groups[key] = [];
@@ -1614,7 +1669,6 @@ function startBoardAnimationLoop() {
 
     const clusteredTokens = computeClusteredTokens();
 
-    // Draw Star Safe Protection Chambers first under grouped tokens
     clusteredTokens.forEach(({ p, tokenPos, x, y, radius }) => {
       if (!jumpingToken && isTokenOnSafeStar(p, tokenPos)) {
         const pulse = radius + 5 + Math.sin(now / 220) * 2;
@@ -1640,7 +1694,6 @@ function startBoardAnimationLoop() {
       }
     });
 
-    // Draw all tokens (draw non-active tokens first, active player tokens on top)
     const orderedTokens = [...clusteredTokens].sort((a, b) => (a.p === active ? 1 : 0) - (b.p === active ? 1 : 0));
 
     orderedTokens.forEach(({ p, pIdx, tIdx, x, y, radius }) => {

@@ -34,7 +34,7 @@
     </div>
   </div>
 
-  <!-- VIEW 1: SIMPLE LOGIN / SELF-REGISTER + CHECK REGISTERED PLAYERS -->
+  <!-- VIEW 1: CLEAN LOGIN / SELF-REGISTER (NO EXPOSED NAMES) -->
   <main id="authView" class="container">
     <div class="card auth-card">
       <div id="pendingRoomNotice" class="room-notice hidden">
@@ -80,13 +80,6 @@
         <button type="submit" class="btn-primary">Create My Token</button>
       </form>
       <p id="authMsg" class="msg"></p>
-
-      <!-- PRE-LOGIN REGISTERED PLAYER SEARCH -->
-      <div class="auth-search-box">
-        <label>🔍 Check Who Already Registered (Search Name)</label>
-        <input type="text" id="authPlayerSearch" placeholder="Type a friend's name to check..." />
-        <div id="authSearchResults" class="mini-roster-list"></div>
-      </div>
     </div>
   </main>
 
@@ -95,7 +88,7 @@
     <div class="card">
       <div class="row-between">
         <h2>🛡️ Admin Squad Control</h2>
-        <button id="btnBackToLobby" class="btn-sm">← Back to Lobby</button>
+        <button id="btnBackToLobby" class="btn-sm">← Back to Home</button>
       </div>
       <p class="sub">Add friends manually, inspect PINs, or remove players.</p>
 
@@ -115,15 +108,38 @@
     </div>
   </section>
 
-  <!-- VIEW 3: MULTI-ROOM LOBBY -->
+  <!-- VIEW 3: HOME HUB (SEARCH FRIEND + FRIENDS LIST + ROOM LOBBY) -->
   <section id="lobbyView" class="container hidden">
     <div class="card">
+      <!-- TOP HOME ACTION BUTTONS -->
       <div class="row-between">
-        <h2>Match Setup</h2>
-        <div class="mode-switch">
-          <button class="mode-btn active" data-mode="4">4-Player Classic</button>
-          <button class="mode-btn" data-mode="6">6-Player Hex Star</button>
+        <h2>🎲 Squad Home</h2>
+        <div class="home-nav-actions">
+          <button id="btnToggleSearchFriend" class="btn-sm">🔍 Search Friend</button>
+          <button id="btnToggleFriendsList" class="btn-sm">👥 Friends (<span id="friendsCount">0</span>)</button>
+          <button id="btnCopyInviteLink" class="btn-sm">📋 Share Link</button>
+          <button id="btnWhatsappInvite" class="btn-sm whatsapp-btn">💬 WhatsApp</button>
         </div>
+      </div>
+
+      <!-- PANEL A: SEARCH FRIEND (BLANK UNTIL NAME ENTERED) -->
+      <div id="searchFriendPanel" class="drawer-panel hidden">
+        <div class="row-between">
+          <strong>🔍 Find a Player by Name</strong>
+          <button type="button" class="btn-sm" id="btnCloseSearchPanel">✕</button>
+        </div>
+        <input type="text" id="lobbyPlayerSearch" placeholder="Enter exact or partial friend name..." style="margin-top:8px;" />
+        <div id="lobbyRosterResults" class="squad-search-grid"></div>
+      </div>
+
+      <!-- PANEL B: MY FRIENDS & PREVIOUSLY PLAYED MEMBERS -->
+      <div id="friendsListPanel" class="drawer-panel hidden">
+        <div class="row-between">
+          <strong>👥 My Friends & Previously Played Squad</strong>
+          <button type="button" class="btn-sm" id="btnCloseFriendsPanel">✕</button>
+        </div>
+        <small class="sub">Saved friends and players you have previously played matches with.</small>
+        <div id="myFriendsGrid" class="squad-search-grid"></div>
       </div>
 
       <!-- EDIT ALL 5 SENTENCES & PHOTO ANYTIME -->
@@ -158,51 +174,43 @@
         </form>
       </details>
 
-      <!-- FIND & INVITE FRIENDS DIRECTORY -->
-      <div class="squad-finder-box">
+      <!-- ROOM GATE: CREATE OR JOIN A ROOM BEFORE STARTING A MATCH -->
+      <div id="noRoomGateway" class="rooms-directory">
         <div class="row-between">
           <div>
-            <h3>📨 Find & Invite Squad Members</h3>
-            <small class="sub" id="squadCountSummary">Loading registered players...</small>
+            <h3>🏟️ Game Rooms</h3>
+            <small class="sub">Create a room to invite friends or play with your friends' bots.</small>
           </div>
-          <div class="invite-share-btns">
-            <button id="btnCopyInviteLink" class="btn-sm">📋 Copy Invite Link</button>
-            <button id="btnWhatsappInvite" class="btn-sm whatsapp-btn">💬 WhatsApp Invite</button>
+          <div class="row-between">
+            <div class="mode-switch">
+              <button class="mode-btn active" data-mode="4">4-Player</button>
+              <button class="mode-btn" data-mode="6">6-Player</button>
+            </div>
+            <button id="btnNewRoomModal" class="btn-primary">+ Create Room</button>
           </div>
-        </div>
-
-        <input type="text" id="lobbyPlayerSearch" placeholder="🔍 Search registered players by name..." style="margin-top:10px;" />
-        <div id="lobbyRosterResults" class="squad-search-grid"></div>
-      </div>
-
-      <!-- ACTIVE ROOMS DIRECTORY -->
-      <div class="rooms-directory">
-        <div class="row-between">
-          <h3>🏟️ Active Squad Rooms</h3>
-          <button id="btnNewRoomModal" class="btn-primary">+ Create New Room</button>
         </div>
         <div id="activeRoomsList" class="rooms-grid"></div>
       </div>
 
-      <!-- CURRENT ROOM RESERVATION BAR -->
-      <div id="currentRoomPanel" class="room-bar hidden">
-        <div>
-          <strong id="roomTitleDisplay">Room: ---</strong>
-          <small class="sub" style="display:block;">Seats reserved here lock friends from double-booking in other rooms.</small>
+      <!-- ACTIVE ROOM LOBBY (VISIBLE ONLY AFTER CREATING OR JOINING A ROOM) -->
+      <div id="currentRoomPanel" class="hidden">
+        <div class="room-bar">
+          <div>
+            <strong id="roomTitleDisplay">Room: ---</strong>
+            <small class="sub" style="display:block;">Invite friends from 👥 Friends / 🔍 Search Friend, or assign 🤖 Friend's Bot to empty seats.</small>
+          </div>
+          <button id="btnLeaveRoom" class="btn-sm danger">Leave / Close Room</button>
         </div>
-        <button id="btnLeaveRoom" class="btn-sm danger">Leave / Close Room</button>
+
+        <div id="seatsContainer" class="seats-grid"></div>
+
+        <button id="btnStartMatch" class="btn-primary big">🎲 Start Ludo Match</button>
       </div>
-
-      <!-- SEAT CONFIGURATOR -->
-      <div id="seatsContainer" class="seats-grid"></div>
-
-      <button id="btnStartMatch" class="btn-primary big">🎲 Start Ludo Match</button>
     </div>
   </section>
 
   <!-- VIEW 4: CLEAN BOARD-ONLY ARENA WITH CORNER DICE SQUARES -->
   <section id="gameView" class="arena hidden">
-    <div id="turnBanner" class="turn-pill-banner">Red's Turn</div>
     <div class="board-stage">
       <div id="diceLayer" class="dice-layer"></div>
       <div id="goalToast" class="goal-toast hidden">
@@ -257,7 +265,7 @@
 
       <div id="losersList" class="losers-grid"></div>
 
-      <button id="btnPodiumExit" class="btn-primary big">Return to Lobby</button>
+      <button id="btnPodiumExit" class="btn-primary big">Return to Room</button>
     </div>
   </div>
 
