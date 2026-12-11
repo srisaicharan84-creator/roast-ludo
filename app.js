@@ -51,6 +51,8 @@ let allPlayers = [];
 let activeRooms = [];
 let boardMode = 4;
 let activeRoomCode = null;
+let roomHostId = null;
+let activeRoomChannel = null;
 let seats = [];
 let gameState = null;
 let loadedImages = {};
@@ -83,11 +85,12 @@ function renderPipDieHTML(value, isRolling = false) {
   return `<div class="pip-die ${isRolling ? 'rolling' : ''}">${cells}</div>`;
 }
 
-// Check URL invite parameter on initial page load & preload registered list for search
+// Check URL invite parameter on initial page load & preload registered list
 (async function initPage() {
   if (pendingInviteRoomCode) {
-    document.getElementById('pendingRoomNotice').classList.remove('hidden');
-    document.getElementById('pendingRoomCode').textContent = pendingInviteRoomCode;
+    document.getElementById('pendingRoomNotice')?.classList.remove('hidden');
+    const codeEl = document.getElementById('pendingRoomCode');
+    if (codeEl) codeEl.textContent = pendingInviteRoomCode;
   }
   await refreshPlayers();
 })();
@@ -103,9 +106,10 @@ document.querySelectorAll('.tab').forEach(btn => {
   };
 });
 
-document.getElementById('authPlayerSearch').oninput = (e) => {
-  renderAuthSearchResults(e.target.value.trim());
-};
+const authSearchInput = document.getElementById('authPlayerSearch');
+if (authSearchInput) {
+  authSearchInput.oninput = (e) => renderAuthSearchResults(e.target.value.trim());
+}
 
 function renderAuthSearchResults(query = '') {
   const box = document.getElementById('authSearchResults');
@@ -179,9 +183,9 @@ document.getElementById('registerForm').onsubmit = async (e) => {
   const file = document.getElementById('regPhoto').files[0];
   const hunter_line = document.getElementById('regHunter').value.trim();
   const victim_line = document.getElementById('regVictim').value.trim();
-  const goal_line = document.getElementById('regGoal').value.trim();
-  const win_line = document.getElementById('regWin').value.trim();
-  const lose_line = document.getElementById('regLose').value.trim();
+  const goal_line = document.getElementById('regGoal')?.value.trim() || 'Safe in the destination!';
+  const win_line = document.getElementById('regWin')?.value.trim() || 'Bow down to the Ludo King!';
+  const lose_line = document.getElementById('regLose')?.value.trim() || 'Rigged dice! Rematch now!';
 
   try {
     const avatar_url = await uploadAvatar(file, username);
@@ -218,7 +222,6 @@ async function enterApp(user) {
   initSeats();
   showView('lobbyView');
 
-  // Auto-enter invited room if opened via ?room=RM-XXX invite link
   if (pendingInviteRoomCode) {
     const targetCode = pendingInviteRoomCode;
     pendingInviteRoomCode = null;
@@ -228,11 +231,11 @@ async function enterApp(user) {
 }
 
 function populateEditDrawerFields(user) {
-  document.getElementById('updHunter').value = user.hunter_line || '';
-  document.getElementById('updVictim').value = user.victim_line || '';
-  document.getElementById('updGoal').value = user.goal_line || '';
-  document.getElementById('updWin').value = user.win_line || '';
-  document.getElementById('updLose').value = user.lose_line || '';
+  if (document.getElementById('updHunter')) document.getElementById('updHunter').value = user.hunter_line || '';
+  if (document.getElementById('updVictim')) document.getElementById('updVictim').value = user.victim_line || '';
+  if (document.getElementById('updGoal')) document.getElementById('updGoal').value = user.goal_line || '';
+  if (document.getElementById('updWin')) document.getElementById('updWin').value = user.win_line || '';
+  if (document.getElementById('updLose')) document.getElementById('updLose').value = user.lose_line || '';
 }
 
 function showView(viewId) {
@@ -249,7 +252,7 @@ function showView(viewId) {
 
 document.getElementById('btnLogout').onclick = () => location.reload();
 
-// --- 2. FIND & INVITE FRIENDS (SEARCH + IN-APP INVITE + LINK SHARE) ---
+// --- 2. FIND & INVITE FRIENDS ---
 function getInviteUrl() {
   const url = new URL(window.location.href);
   url.search = '';
@@ -257,25 +260,32 @@ function getInviteUrl() {
   return url.toString();
 }
 
-document.getElementById('btnCopyInviteLink').onclick = async () => {
-  const link = getInviteUrl();
-  await navigator.clipboard.writeText(link);
-  alert(activeRoomCode
-    ? `Room ${activeRoomCode} invite link copied! Send it to your friends:\n${link}`
-    : `Game invite link copied! Send it to your friends:\n${link}`);
-};
+const btnCopyInvite = document.getElementById('btnCopyInviteLink');
+if (btnCopyInvite) {
+  btnCopyInvite.onclick = async () => {
+    const link = getInviteUrl();
+    await navigator.clipboard.writeText(link);
+    alert(activeRoomCode
+      ? `Room ${activeRoomCode} invite link copied!\n${link}`
+      : `Game invite link copied!\n${link}`);
+  };
+}
 
-document.getElementById('btnWhatsappInvite').onclick = () => {
-  const link = getInviteUrl();
-  const msg = activeRoomCode
-    ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
-    : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
-};
+const btnWhatsappInvite = document.getElementById('btnWhatsappInvite');
+if (btnWhatsappInvite) {
+  btnWhatsappInvite.onclick = () => {
+    const link = getInviteUrl();
+    const msg = activeRoomCode
+      ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
+      : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  };
+}
 
-document.getElementById('lobbyPlayerSearch').oninput = (e) => {
-  renderLobbySquadSearch(e.target.value.trim());
-};
+const lobbySearchInput = document.getElementById('lobbyPlayerSearch');
+if (lobbySearchInput) {
+  lobbySearchInput.oninput = (e) => renderLobbySquadSearch(e.target.value.trim());
+}
 
 function renderLobbySquadSearch(query = '') {
   const grid = document.getElementById('lobbyRosterResults');
@@ -293,7 +303,7 @@ function renderLobbySquadSearch(query = '') {
     : allPlayers;
 
   if (filtered.length === 0) {
-    grid.innerHTML = `<p class="sub">No registered player named "${query}". Use Copy Invite Link or WhatsApp Invite so they can sign up!</p>`;
+    grid.innerHTML = `<p class="sub">No registered player named "${query}". Share the invite link so they can join!</p>`;
     return;
   }
 
@@ -321,7 +331,7 @@ function renderLobbySquadSearch(query = '') {
         } else {
           const link = getInviteUrl();
           await navigator.clipboard.writeText(link);
-          alert(`${p.username} is currently offline. Invite link copied so you can message them!`);
+          alert(`${p.username} is offline. Invite link copied so you can send it to them!`);
         }
       };
     }
@@ -344,9 +354,9 @@ async function sendDirectLiveInvite(targetPlayer) {
   let roomCodeToUse = activeRoomCode;
   let roomNameToUse = 'Squad Room';
 
-  // Auto-create a room if host hasn't created one yet
   if (!roomCodeToUse) {
     roomCodeToUse = 'RM-' + Math.floor(100 + Math.random() * 900);
+    roomHostId = currentUser.id;
     await sb.from('players').update({ active_room_code: roomCodeToUse }).eq('id', currentUser.id);
     initSeats();
     await sb.from('game_rooms').insert([{
@@ -357,7 +367,7 @@ async function sendDirectLiveInvite(targetPlayer) {
       status: 'lobby',
       seats
     }]);
-    enterRoom(roomCodeToUse, roomNameToUse);
+    enterRoom(roomCodeToUse, roomNameToUse, currentUser.id);
   }
 
   await inviteChannel.send({
@@ -376,6 +386,7 @@ async function sendDirectLiveInvite(targetPlayer) {
 
 function showIncomingInviteBanner(payload) {
   const banner = document.getElementById('inviteAlert');
+  if (!banner) return;
   document.getElementById('invAlertAvatar').src = payload.fromAvatar;
   document.getElementById('invAlertTitle').textContent = `${payload.fromName} invited you!`;
   document.getElementById('invAlertText').textContent = `Join Ludo Room ${payload.roomCode} now?`;
@@ -414,9 +425,9 @@ document.getElementById('adminAddForm').onsubmit = async (e) => {
   const file = document.getElementById('admPhoto').files[0];
   const hunter_line = document.getElementById('admHunter').value.trim();
   const victim_line = document.getElementById('admVictim').value.trim();
-  const goal_line = document.getElementById('admGoal').value.trim();
-  const win_line = document.getElementById('admWin').value.trim();
-  const lose_line = document.getElementById('admLose').value.trim();
+  const goal_line = document.getElementById('admGoal')?.value.trim() || 'Home sweet home!';
+  const win_line = document.getElementById('admWin')?.value.trim() || 'Bow down to the King!';
+  const lose_line = document.getElementById('admLose')?.value.trim() || 'Rigged dice! Rematch!';
 
   const avatar_url = await uploadAvatar(file, username);
   await sb.from('players').insert([{ username, pin, avatar_url, hunter_line, victim_line, goal_line, win_line, lose_line }]);
@@ -458,11 +469,11 @@ document.getElementById('selfUpdateForm').onsubmit = async (e) => {
   e.preventDefault();
   const updates = {};
   const file = document.getElementById('updPhoto').files[0];
-  const h = document.getElementById('updHunter').value.trim();
-  const v = document.getElementById('updVictim').value.trim();
-  const g = document.getElementById('updGoal').value.trim();
-  const w = document.getElementById('updWin').value.trim();
-  const l = document.getElementById('updLose').value.trim();
+  const h = document.getElementById('updHunter')?.value.trim();
+  const v = document.getElementById('updVictim')?.value.trim();
+  const g = document.getElementById('updGoal')?.value.trim();
+  const w = document.getElementById('updWin')?.value.trim();
+  const l = document.getElementById('updLose')?.value.trim();
 
   if (file) updates.avatar_url = await uploadAvatar(file, currentUser.username);
   if (h) updates.hunter_line = h;
@@ -481,7 +492,7 @@ document.getElementById('selfUpdateForm').onsubmit = async (e) => {
   }
 };
 
-// --- 4. PRESENCE HEARTBEAT & MULTI-ROOM DIRECTORY ---
+// --- 4. PRESENCE HEARTBEAT & MULTI-ROOM REALTIME SYNC ---
 function startPresenceHeartbeat() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   const ping = async () => {
@@ -559,6 +570,7 @@ function renderActiveRooms() {
 document.getElementById('btnNewRoomModal').onclick = async () => {
   const customName = prompt('Enter Room Name (e.g. Squad Room 2):', 'Squad Room') || 'Squad Room';
   const code = 'RM-' + Math.floor(100 + Math.random() * 900);
+  roomHostId = currentUser.id;
 
   await sb.from('players').update({ active_room_code: code }).eq('id', currentUser.id);
   initSeats();
@@ -572,7 +584,7 @@ document.getElementById('btnNewRoomModal').onclick = async () => {
     seats
   }]);
 
-  enterRoom(code, customName);
+  enterRoom(code, customName, currentUser.id);
 };
 
 async function joinExistingRoom(code) {
@@ -580,10 +592,12 @@ async function joinExistingRoom(code) {
   if (!data) return alert('Room closed.');
   boardMode = data.board_mode;
   seats = data.seats || [];
+  roomHostId = data.host_id;
 
-  // Auto-claim an empty or bot seat for the joining friend if they aren't seated yet
+  // Auto-claim an empty or bot seat for the joining friend if not already seated as human
   if (currentUser && !seats.some(s => s.playerId === currentUser.id && s.type === 'human')) {
-    const openSeat = seats.find(s => s.type === 'off') || seats.find(s => s.type === 'bot');
+    const existingBotSeat = seats.find(s => s.playerId === currentUser.id && s.type === 'bot');
+    const openSeat = existingBotSeat || seats.find(s => s.type === 'off') || seats.find(s => s.type === 'bot');
     if (openSeat) {
       openSeat.type = 'human';
       openSeat.playerId = currentUser.id;
@@ -592,11 +606,21 @@ async function joinExistingRoom(code) {
     }
   }
 
-  enterRoom(data.room_code, data.room_name);
+  enterRoom(data.room_code, data.room_name, data.host_id);
+
+  // If match is already underway, jump straight into the live board
+  if (data.status === 'playing' && data.game_state?.players) {
+    gameState = data.game_state;
+    await preloadAvatars();
+    showView('gameView');
+    renderCornerDice();
+    startBoardAnimationLoop();
+  }
 }
 
-function enterRoom(code, name) {
+function enterRoom(code, name, hostId) {
   activeRoomCode = code;
+  roomHostId = hostId || roomHostId;
   document.getElementById('currentRoomPanel').classList.remove('hidden');
   document.getElementById('roomTitleDisplay').textContent = `${name} — Code: ${code}`;
   subscribeRoom(code);
@@ -606,26 +630,80 @@ function enterRoom(code, name) {
 document.getElementById('btnLeaveRoom').onclick = async () => {
   if (!activeRoomCode) return;
   await sb.rpc('release_room_players', { target_room: activeRoomCode });
+  if (activeRoomChannel) {
+    sb.removeChannel(activeRoomChannel);
+    activeRoomChannel = null;
+  }
   activeRoomCode = null;
+  roomHostId = null;
   document.getElementById('currentRoomPanel').classList.add('hidden');
   await refreshPlayers();
   await refreshRooms();
 };
 
 function subscribeRoom(code) {
-  sb.channel(`room_${code}`)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `room_code=eq.${code}` }, payload => {
+  if (activeRoomChannel) sb.removeChannel(activeRoomChannel);
+
+  activeRoomChannel = sb.channel(`room_${code}`, {
+    config: { broadcast: { self: false } }
+  });
+
+  activeRoomChannel
+    // Instant low-lag WebSocket broadcast events for live turns
+    .on('broadcast', { event: 'match_started' }, async ({ payload }) => {
+      gameState = payload.gameState;
+      document.getElementById('podiumOverlay').classList.add('hidden');
+      await preloadAvatars();
+      showView('gameView');
+      renderCornerDice();
+      startBoardAnimationLoop();
+    })
+    .on('broadcast', { event: 'dice_rolled' }, ({ payload }) => {
+      if (!gameState) return;
+      replayRemoteDiceRoll(payload.turnIdx, payload.roll);
+    })
+    .on('broadcast', { event: 'token_moved' }, ({ payload }) => {
+      if (!gameState) return;
+      gameState.turnIdx = payload.turnIdx;
+      const p = gameState.players[payload.turnIdx];
+      if (p) {
+        p.lastDice = payload.roll;
+        executeAnimatedMove(payload.tokenIdx, true);
+      }
+    })
+    .on('broadcast', { event: 'turn_passed' }, ({ payload }) => {
+      if (!gameState) return;
+      gameState.turnIdx = payload.nextTurnIdx;
+      gameState.consecutiveSixes = 0;
+      gameState.waitingForMove = false;
+      gameState.isRolling = false;
+      renderCornerDice();
+      checkBotTurn();
+    })
+    // Database fallback sync for lobby seats & late joiners
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `room_code=eq.${code}` }, async payload => {
       const room = payload.new;
       seats = room.seats;
-      if (room.status === 'playing' && room.game_state?.players) {
+      if (room.status === 'playing' && room.game_state?.players && !gameState) {
         gameState = room.game_state;
+        await preloadAvatars();
         showView('gameView');
         renderCornerDice();
-      } else {
+        startBoardAnimationLoop();
+      } else if (!gameState) {
         renderSeats();
       }
     })
     .subscribe();
+}
+
+function broadcastRoomEvent(event, payload) {
+  if (!activeRoomChannel) return;
+  activeRoomChannel.send({
+    type: 'broadcast',
+    event,
+    payload
+  });
 }
 
 async function syncRoomState() {
@@ -775,7 +853,23 @@ async function reserveSeatPlayer(seat) {
   }
 }
 
-// --- 6. GAME ENGINE: STAR SHIELDS, DESTINATION BONUS ROLL & PODIUM ---
+// --- 6. MULTIPLAYER TURN LOCK & REAL-TIME GAME ENGINE ---
+function isMyTurnToAct() {
+  if (!gameState) return false;
+  const active = gameState.players[gameState.turnIdx];
+  if (!active || active.isBot) return false;
+  // In an online room, strictly verify that currentUser owns this seat's playerId
+  if (activeRoomCode && currentUser) {
+    return active.playerId === currentUser.id;
+  }
+  return true;
+}
+
+function amIHostOrOffline() {
+  if (!activeRoomCode || !roomHostId || !currentUser) return true;
+  return roomHostId === currentUser.id;
+}
+
 document.getElementById('btnStartMatch').onclick = async () => {
   const activeSeats = seats.filter(s => s.type !== 'off' && s.playerId);
   if (activeSeats.length < 2) {
@@ -799,6 +893,7 @@ document.getElementById('btnStartMatch').onclick = async () => {
       const profile = allPlayers.find(p => p.id === s.playerId) || allPlayers[0];
       return {
         seatIndex: s.seatIndex,
+        playerId: profile.id,
         isBot: s.type === 'bot',
         colorName: palette[s.seatIndex].name,
         color: palette[s.seatIndex].hex,
@@ -819,9 +914,11 @@ document.getElementById('btnStartMatch').onclick = async () => {
   document.getElementById('podiumOverlay').classList.add('hidden');
   await preloadAvatars();
   showView('gameView');
-  await syncRoomState();
   renderCornerDice();
   startBoardAnimationLoop();
+
+  broadcastRoomEvent('match_started', { gameState });
+  syncRoomState();
   checkBotTurn();
 };
 
@@ -846,13 +943,16 @@ function isTokenOnSafeStar(player, tokenPos) {
 function handleCornerDieTap(playerIdx) {
   if (!gameState || gameState.waitingForMove || gameState.isRolling || gameState.isAnimatingMove) return;
   if (playerIdx !== gameState.turnIdx) return;
-  const activePlayer = gameState.players[gameState.turnIdx];
-  if (activePlayer.isBot) return;
-  triggerDiceRoll();
+  // Block tapping another friend's die on your screen
+  if (!isMyTurnToAct()) return;
+  triggerDiceRoll(false);
 }
 
-function triggerDiceRoll() {
-  const p = gameState.players[gameState.turnIdx];
+function replayRemoteDiceRoll(turnIdx, finalRoll) {
+  gameState.turnIdx = turnIdx;
+  const p = gameState.players[turnIdx];
+  if (!p) return;
+
   gameState.isRolling = true;
   renderCornerDice();
 
@@ -863,11 +963,39 @@ function triggerDiceRoll() {
 
   setTimeout(() => {
     clearInterval(cycleInterval);
-    const roll = rollUnpredictableDie();
+    gameState.isRolling = false;
+    p.lastDice = finalRoll;
+    renderCornerDice();
+  }, 1000);
+}
+
+function triggerDiceRoll(isBotAction = false) {
+  const turnIdx = gameState.turnIdx;
+  const p = gameState.players[turnIdx];
+  const roll = rollUnpredictableDie();
+
+  // Immediately broadcast the roll outcome so friend's device animates simultaneously
+  broadcastRoomEvent('dice_rolled', { turnIdx, roll });
+
+  gameState.isRolling = true;
+  renderCornerDice();
+
+  const cycleInterval = setInterval(() => {
+    p.lastDice = Math.floor(Math.random() * 6) + 1;
+    renderCornerDice();
+  }, 85);
+
+  setTimeout(() => {
+    clearInterval(cycleInterval);
     gameState.isRolling = false;
     p.lastDice = roll;
     renderCornerDice();
 
+    // Only the active turn's owner (or room host for bots) decides the move/pass
+    if (!isBotAction && !isMyTurnToAct()) return;
+    if (isBotAction && !amIHostOrOffline()) return;
+
+    // Rule: Three 6s in a row = automatic pass
     if (roll === 6) {
       gameState.consecutiveSixes += 1;
       if (gameState.consecutiveSixes === 3) {
@@ -886,23 +1014,26 @@ function triggerDiceRoll() {
       return;
     }
 
+    // Rule: All tokens in home yard & 6 came -> auto pull 1 token out
     const allInYard = p.tokens.every(pos => pos === -1);
     if (allInYard && roll === 6) {
-      setTimeout(() => executeAnimatedMove(movable[0]), 250);
+      setTimeout(() => initiateTokenMove(movable[0]), 250);
       return;
     }
 
+    // Rule: Only 1 distinct token can move -> auto move steps
     const distinctMovablePositions = new Set(movable.map(idx => p.tokens[idx]));
     if (movable.length === 1 || distinctMovablePositions.size === 1) {
-      setTimeout(() => executeAnimatedMove(movable[0]), 250);
+      setTimeout(() => initiateTokenMove(movable[0]), 250);
       return;
     }
 
+    // Multiple distinct tokens available -> let owner tap their choice
     gameState.waitingForMove = true;
     if (p.isBot) {
       setTimeout(() => {
         const bestToken = chooseSmartBotToken(p, movable, roll);
-        executeAnimatedMove(bestToken);
+        initiateTokenMove(bestToken);
       }, 600);
     }
   }, 1000);
@@ -941,7 +1072,17 @@ function chooseSmartBotToken(bot, movable, roll) {
   return movable[0];
 }
 
-async function executeAnimatedMove(tokenIdx) {
+function initiateTokenMove(tokenIdx) {
+  const p = gameState.players[gameState.turnIdx];
+  broadcastRoomEvent('token_moved', {
+    turnIdx: gameState.turnIdx,
+    tokenIdx,
+    roll: p.lastDice
+  });
+  executeAnimatedMove(tokenIdx, false);
+}
+
+async function executeAnimatedMove(tokenIdx, isRemoteReplay = false) {
   gameState.waitingForMove = false;
   gameState.isAnimatingMove = true;
 
@@ -952,23 +1093,23 @@ async function executeAnimatedMove(tokenIdx) {
   const stepsToHop = startPos === -1 ? 1 : roll;
 
   for (let s = 0; s < stepsToHop; s++) {
-    const fromCoords = getTokenPixelCoords(p, tokenIdx);
+    const fromCoords = getBaseTileCoords(p, tokenIdx);
     const nextPos = p.tokens[tokenIdx] === -1 ? 0 : p.tokens[tokenIdx] + 1;
     const tempPlayer = { ...p, tokens: [...p.tokens] };
     tempPlayer.tokens[tokenIdx] = nextPos;
-    const toCoords = getTokenPixelCoords(tempPlayer, tokenIdx);
+    const toCoords = getBaseTileCoords(tempPlayer, tokenIdx);
 
     await animateSingleHop(pIdx, tokenIdx, fromCoords, toCoords);
     p.tokens[tokenIdx] = nextPos;
   }
 
   gameState.isAnimatingMove = false;
-  finalizeTokenLanding(p, tokenIdx, roll);
+  finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay);
 }
 
 function animateSingleHop(playerIdx, tokenIdx, from, to) {
   return new Promise(resolve => {
-    const duration = 175;
+    const duration = 140;
     const start = performance.now();
     function step(now) {
       const t = Math.min(1, (now - start) / duration);
@@ -992,7 +1133,7 @@ function animateSingleHop(playerIdx, tokenIdx, from, to) {
   });
 }
 
-function finalizeTokenLanding(p, tokenIdx, roll) {
+function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
   const newPos = p.tokens[tokenIdx];
   const homeGoal = gameState.trackTotal + 4;
   let capturedSomeone = false;
@@ -1007,7 +1148,7 @@ function finalizeTokenLanding(p, tokenIdx, roll) {
           if (vPos >= 0 && vPos < gameState.trackTotal - 1) {
             const vGlobal = (victim.startOffset + vPos) % gameState.trackTotal;
             if (vGlobal === globalTile) {
-              const hitCoords = getTokenPixelCoords(victim, vIdx);
+              const hitCoords = getBaseTileCoords(victim, vIdx);
               knifeStab = { x: hitCoords.x, y: hitCoords.y, startTime: performance.now() };
               capturedSomeone = true;
 
@@ -1015,8 +1156,8 @@ function finalizeTokenLanding(p, tokenIdx, roll) {
                 victim.tokens[vIdx] = -1;
                 knifeStab = null;
                 triggerDualBanterClash(p, victim);
-                syncRoomState();
-              }, 650);
+                if (!isRemoteReplay) syncRoomState();
+              }, 600);
             }
           }
         });
@@ -1024,7 +1165,7 @@ function finalizeTokenLanding(p, tokenIdx, roll) {
     }
   }
 
-  syncRoomState();
+  if (!isRemoteReplay) syncRoomState();
 
   if (p.tokens.every(t => t === homeGoal)) {
     triggerVictoryPodium(p);
@@ -1035,7 +1176,10 @@ function finalizeTokenLanding(p, tokenIdx, roll) {
     showGoalToast(p);
   }
 
-  const delay = capturedSomeone ? 750 : 180;
+  // Only the active device advances turns or triggers next bot roll
+  if (isRemoteReplay) return;
+
+  const delay = capturedSomeone ? 700 : 150;
   setTimeout(() => {
     if (roll === 6 || capturedSomeone || enteredDestination) {
       checkBotTurn();
@@ -1047,6 +1191,7 @@ function finalizeTokenLanding(p, tokenIdx, roll) {
 
 function showGoalToast(player) {
   const toast = document.getElementById('goalToast');
+  if (!toast) return;
   document.getElementById('goalToastImg').src = player.avatar_url;
   document.getElementById('goalToastName').textContent = `🏁 ${player.username} reached Destination! (+1 Extra Throw)`;
   document.getElementById('goalToastQuote').textContent = `"${player.goal_line}"`;
@@ -1087,14 +1232,15 @@ function nextTurn() {
   gameState.turnIdx = (gameState.turnIdx + 1) % gameState.players.length;
   gameState.waitingForMove = false;
   renderCornerDice();
+  broadcastRoomEvent('turn_passed', { nextTurnIdx: gameState.turnIdx });
   syncRoomState();
   checkBotTurn();
 }
 
 function checkBotTurn() {
   const p = gameState.players[gameState.turnIdx];
-  if (p && p.isBot) {
-    setTimeout(triggerDiceRoll, 650);
+  if (p && p.isBot && amIHostOrOffline()) {
+    setTimeout(() => triggerDiceRoll(true), 600);
   }
 }
 
@@ -1109,7 +1255,7 @@ function triggerDualBanterClash(hunter, victim) {
 
   const overlay = document.getElementById('clashOverlay');
   overlay.classList.remove('hidden');
-  setTimeout(() => overlay.classList.add('hidden'), 3200);
+  setTimeout(() => overlay.classList.add('hidden'), 3000);
 }
 
 // --- 7. DESIGNATED CORNER DICE SQUARES ---
@@ -1123,6 +1269,7 @@ function renderCornerDice() {
   gameState.players.forEach((p, idx) => {
     const pos = coordsList[p.seatIndex];
     const isTurn = idx === gameState.turnIdx;
+    const canTap = isTurn && isMyTurnToAct();
 
     const slot = document.createElement('div');
     slot.className = `corner-die-slot ${isTurn ? 'active-slot' : ''}`;
@@ -1132,14 +1279,18 @@ function renderCornerDice() {
 
     if (isTurn) {
       slot.innerHTML = renderPipDieHTML(p.lastDice, gameState.isRolling);
-      slot.onclick = () => handleCornerDieTap(idx);
+      if (canTap) {
+        slot.onclick = () => handleCornerDieTap(idx);
+      } else {
+        slot.style.cursor = 'not-allowed';
+      }
     }
 
     layer.appendChild(slot);
   });
 }
 
-// --- 8. BOARD DRAWING, STAR PROTECTION CHAMBER, JUMPING & KNIFE STAB ---
+// --- 8. BOARD DRAWING & GROUPED MULTI-TOKEN CLUSTERING ---
 const canvas = document.getElementById('ludoCanvas');
 const ctx = canvas.getContext('2d');
 
@@ -1333,7 +1484,7 @@ function drawHex6Board() {
   ctx.stroke();
 }
 
-function getTokenPixelCoords(player, tokenIdx) {
+function getBaseTileCoords(player, tokenIdx) {
   const pos = player.tokens[tokenIdx];
 
   if (gameState.boardMode === 4) {
@@ -1370,21 +1521,78 @@ function getTokenPixelCoords(player, tokenIdx) {
   }
 }
 
+// Compute grouped cluster layout so multiple tokens in the same square sit side-by-side clearly
+function computeClusteredTokens() {
+  const groups = {};
+  const result = [];
+
+  gameState.players.forEach((p, pIdx) => {
+    p.tokens.forEach((tokenPos, tIdx) => {
+      const base = getBaseTileCoords(p, tIdx);
+      const item = {
+        p,
+        pIdx,
+        tIdx,
+        tokenPos,
+        x: base.x,
+        y: base.y,
+        radius: 18
+      };
+      result.push(item);
+
+      // Only cluster tokens that are on the active track or home lane (not home yard)
+      if (tokenPos >= 0) {
+        const key = `${Math.round(base.x)}_${Math.round(base.y)}`;
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(item);
+      }
+    });
+  });
+
+  Object.values(groups).forEach(group => {
+    const count = group.length;
+    if (count <= 1) return;
+
+    const subRadius = count === 2 ? 13.5 : 11.5;
+    const spread = count === 2 ? 11 : 11.5;
+
+    group.forEach((item, i) => {
+      item.radius = subRadius;
+      if (count === 2) {
+        item.x += (i === 0 ? -spread : spread);
+      } else if (count === 3) {
+        const angles = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
+        item.x += Math.cos(angles[i]) * spread;
+        item.y += Math.sin(angles[i]) * spread;
+      } else {
+        const dx = (i % 2 === 0 ? -1 : 1) * spread;
+        const dy = (i < 2 ? -1 : 1) * spread;
+        item.x += dx;
+        item.y += dy;
+      }
+    });
+  });
+
+  return result;
+}
+
 canvas.onclick = (e) => {
   if (!gameState || !gameState.waitingForMove || gameState.isAnimatingMove) return;
-  const p = gameState.players[gameState.turnIdx];
-  if (p.isBot) return;
+  if (!isMyTurnToAct()) return;
 
+  const p = gameState.players[gameState.turnIdx];
   const rect = canvas.getBoundingClientRect();
   const scale = canvas.width / rect.width;
   const mx = (e.clientX - rect.left) * scale;
   const my = (e.clientY - rect.top) * scale;
 
   const movable = getMovableTokens(p, p.lastDice);
+  const clustered = computeClusteredTokens();
+
   for (const idx of movable) {
-    const { x, y } = getTokenPixelCoords(p, idx);
-    if (Math.hypot(mx - x, my - y) < 28) {
-      executeAnimatedMove(idx);
+    const item = clustered.find(c => c.p === p && c.tIdx === idx);
+    if (item && Math.hypot(mx - item.x, my - item.y) < 28) {
+      initiateTokenMove(idx);
       break;
     }
   }
@@ -1400,74 +1608,83 @@ function startBoardAnimationLoop() {
     else drawClassic4Board();
 
     const active = gameState.players[gameState.turnIdx];
-    const movable = gameState.waitingForMove ? getMovableTokens(active, active.lastDice) : [];
+    const movable = (gameState.waitingForMove && isMyTurnToAct())
+      ? getMovableTokens(active, active.lastDice)
+      : [];
 
-    gameState.players.forEach((p, pIdx) => {
-      p.tokens.forEach((tokenPos, idx) => {
-        let { x, y } = getTokenPixelCoords(p, idx);
-        let scale = 1;
-        let angle = 0;
+    const clusteredTokens = computeClusteredTokens();
 
-        if (jumpingToken && jumpingToken.playerIdx === pIdx && jumpingToken.tokenIdx === idx) {
-          const t = jumpingToken.progress;
-          x = jumpingToken.fromX + (jumpingToken.toX - jumpingToken.fromX) * t;
-          y = jumpingToken.fromY + (jumpingToken.toY - jumpingToken.fromY) * t - Math.sin(t * Math.PI) * 26;
-          scale = 1 + Math.sin(t * Math.PI) * 0.25;
-        } else if (p === active && !gameState.isAnimatingMove) {
-          const isCandidate = !gameState.waitingForMove || movable.includes(idx);
-          if (isCandidate) {
-            angle = Math.sin(now / 180 + idx) * 0.16;
-            scale = 1.05 + Math.sin(now / 220 + idx) * 0.04;
-          }
-        }
-
+    // Draw Star Safe Protection Chambers first under grouped tokens
+    clusteredTokens.forEach(({ p, tokenPos, x, y, radius }) => {
+      if (!jumpingToken && isTokenOnSafeStar(p, tokenPos)) {
+        const pulse = radius + 5 + Math.sin(now / 220) * 2;
         ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(angle);
-        ctx.scale(scale, scale);
-
-        if (p === active && movable.includes(idx)) {
-          ctx.beginPath();
-          ctx.arc(0, 0, 23, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(250, 204, 21, 0.55)';
-          ctx.fill();
-        }
-
+        const grad = ctx.createRadialGradient(x, y, 4, x, y, pulse);
+        grad.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
+        grad.addColorStop(0.75, 'rgba(56, 189, 248, 0.28)');
+        grad.addColorStop(1, 'rgba(14, 165, 233, 0.75)');
         ctx.beginPath();
-        ctx.arc(0, 0, 18, 0, Math.PI * 2);
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = p.color;
+        ctx.arc(x, y, pulse, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.translate(x, y);
+        ctx.rotate(now / 900);
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(0, 0, pulse, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.clip();
-
-        const img = loadedImages[p.avatar_url];
-        if (img) ctx.drawImage(img, -18, -18, 36, 36);
         ctx.restore();
+      }
+    });
 
-        // STAR SAFE PROTECTION CHAMBER EFFECT
-        if (!jumpingToken && isTokenOnSafeStar(p, tokenPos)) {
-          const pulse = 23 + Math.sin(now / 220) * 2.5;
-          ctx.save();
-          const grad = ctx.createRadialGradient(x, y, 8, x, y, pulse);
-          grad.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
-          grad.addColorStop(0.75, 'rgba(56, 189, 248, 0.28)');
-          grad.addColorStop(1, 'rgba(14, 165, 233, 0.75)');
-          ctx.beginPath();
-          ctx.arc(x, y, pulse, 0, Math.PI * 2);
-          ctx.fillStyle = grad;
-          ctx.fill();
+    // Draw all tokens (draw non-active tokens first, active player tokens on top)
+    const orderedTokens = [...clusteredTokens].sort((a, b) => (a.p === active ? 1 : 0) - (b.p === active ? 1 : 0));
 
-          ctx.translate(x, y);
-          ctx.rotate(now / 900);
-          ctx.setLineDash([6, 5]);
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = '#38bdf8';
-          ctx.beginPath();
-          ctx.arc(0, 0, pulse, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
+    orderedTokens.forEach(({ p, pIdx, tIdx, x, y, radius }) => {
+      let drawX = x;
+      let drawY = y;
+      let scale = 1;
+      let angle = 0;
+
+      if (jumpingToken && jumpingToken.playerIdx === pIdx && jumpingToken.tokenIdx === tIdx) {
+        const t = jumpingToken.progress;
+        drawX = jumpingToken.fromX + (jumpingToken.toX - jumpingToken.fromX) * t;
+        drawY = jumpingToken.fromY + (jumpingToken.toY - jumpingToken.fromY) * t - Math.sin(t * Math.PI) * 26;
+        scale = 1 + Math.sin(t * Math.PI) * 0.25;
+        radius = 18;
+      } else if (p === active && !gameState.isAnimatingMove) {
+        const isCandidate = !gameState.waitingForMove || movable.includes(tIdx);
+        if (isCandidate) {
+          angle = Math.sin(now / 180 + tIdx) * 0.16;
+          scale = 1.05 + Math.sin(now / 220 + tIdx) * 0.04;
         }
-      });
+      }
+
+      ctx.save();
+      ctx.translate(drawX, drawY);
+      ctx.rotate(angle);
+      ctx.scale(scale, scale);
+
+      if (p === active && movable.includes(tIdx)) {
+        ctx.beginPath();
+        ctx.arc(0, 0, radius + 5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.65)';
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.lineWidth = radius < 15 ? 3 : 4;
+      ctx.strokeStyle = p.color;
+      ctx.stroke();
+      ctx.clip();
+
+      const img = loadedImages[p.avatar_url];
+      if (img) ctx.drawImage(img, -radius, -radius, radius * 2, radius * 2);
+      ctx.restore();
     });
 
     if (knifeStab) {
