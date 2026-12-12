@@ -1,4 +1,4 @@
-const SUPABASE_URL = 'https://ywqwixrvglpmjeshaase.supabase.co';
+=const SUPABASE_URL = 'https://ywqwixrvglpmjeshaase.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_PQOxOJzC1RufAkLmFozx8A_SC1-AqYh';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -67,6 +67,12 @@ let jumpingToken = null;
 let knifeStab = null;
 let lastLandedTurnIdx = null;
 
+// Turn sequencing (authoritative turnId, cancellable timers, deferred remote state)
+let turnTimers = [];
+let pendingRemoteState = null;
+let syncInFlight = false;
+let syncQueued = false;
+
 // Chat & WebRTC Audio Call states
 let unreadChatCount = 0;
 let localAudioStream = null;
@@ -78,6 +84,18 @@ const RTC_CONFIG = {
     { urls: 'stun:stun1.l.google.com:19302' }
   ]
 };
+
+// One unique token per browser tab. Used to block the same account on two devices/tabs.
+function getMySessionToken() {
+  let t = sessionStorage.getItem('roast_session_token');
+  if (!t) {
+    t = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : 'tok_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+    sessionStorage.setItem('roast_session_token', t);
+  }
+  return t;
+}
 
 // Silent Pity-6 Mercy Rule: after 10 dry rolls while all 4 tokens are in home yard, 11th roll forces 6
 function rollWithPityRule(player) {
@@ -180,6 +198,25 @@ document.getElementById('loginForm').onsubmit = async (e) => {
     document.getElementById('authMsg').textContent = 'Invalid name or 4-digit PIN.';
     return;
   }
+
+  // Block duplicate login: another live tab/device already owns this account
+  const myToken = getMySessionToken();
+  const otherSessionAlive =
+    data.session_token &&
+    data.session_token !== myToken &&
+    data.last_seen &&
+    (Date.now() - new Date(data.last_seen).getTime() < 60000);
+
+  if (otherSessionAlive) {
+    document.getElementById('authMsg').textContent =
+      `${data.username} is already logged in on another device/tab. Log out there, or wait a minute and retry.`;
+    return;
+  }
+
+  await sb.from('players')
+    .update({ session_token: myToken, last_seen: new Date().toISOString() })
+    .eq('id', data.id);
+  data.session_token = myToken;
   enterApp(data);
 };
 
@@ -198,7 +235,11 @@ document.getElementById('registerForm').onsubmit = async (e) => {
     const avatar_url = await uploadAvatar(file, username);
     const { data, error } = await sb
       .from('players')
-      .insert([{ username, pin, avatar_url, hunter_line, victim_line, goal_line, win_line, lose_line }])
+      .insert([{
+        username, pin, avatar_url, hunter_line, victim_line, goal_line, win_line, lose_line,
+        session_token: getMySessionToken(),
+        last_seen: new Date().toISOString()
+      }])
       .select()
       .single();
 
@@ -260,7 +301,18 @@ function showView(viewId) {
   }
 }
 
-document.getElementById('btnLogout').onclick = () => location.reload();
+document.getElementById('btnLogout').onclick = async () => {
+  if (currentUser) {
+    try {
+      // release the account so it can be used on another device right away
+      await sb.from('players')
+        .update({ session_token: null })
+        .eq('id', currentUser.id)
+        .eq('session_token', getMySessionToken());
+    } catch {}
+  }
+  location.reload();
+};
 
 // --- 3. HOME PAGE: SEARCH FRIEND & FRIENDS LIST ---
 document.getElementById('btnToggleSearchFriend').onclick = () => {
@@ -314,7 +366,7 @@ function renderLobbySquadSearch(query = '') {
   );
 
   if (filtered.length === 0) {
-    grid.innerHTML = `<p class="sub">No player found matching "${query}". Share your invite link so they can create an account!</p>`;
+    grid.innerHTML = `<p class="sub">No player found matching "${escapeHtml(query)}". Share your invite link so they can create an account!</p>`;
     return;
   }
 
@@ -574,10 +626,21 @@ document.getElementById('selfUpdateForm').onsubmit = async (e) => {
 };
 
 // --- 5. PRESENCE HEARTBEAT & ROOM-FIRST LOBBY ---
+function forceLogoutDuplicate() {
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  alert('This account was logged in from another device. Logging out here.');
+  location.reload();
+}
+
 function startPresenceHeartbeat() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   const ping = async () => {
     if (!currentUser) return;
+    const { data } = await sb.from('players').select('session_token').eq('id', currentUser.id).single();
+    if (data?.session_token && data.session_token !== getMySessionToken()) {
+      forceLogoutDuplicate();
+      return;
+    }
     await sb.from('players').update({ last_seen: new Date().toISOString() }).eq('id', currentUser.id);
   };
   ping();
@@ -608,6 +671,14 @@ function getPlayerAvailability(player) {
   return isOnline
     ? { state: 'free', label: '🟢 Online' }
     : { state: 'offline', label: '⚪ Offline (Bot Ready)' };
+}
+
+function canDeleteRoom(hostId) {
+  return !!currentUser && (hostId === currentUser.id || !!currentUser.is_admin);
+}
+
+function updateDeleteRoomButton() {
+  document.getElementById('btnDeleteRoom')?.classList.toggle('hidden', !canDeleteRoom(roomHostId));
 }
 
 function renderActiveRooms() {
@@ -647,8 +718,11 @@ function renderActiveRooms() {
       <button class="btn-sm" data-enter="${room.room_code}">
         ${room.status === 'playing' ? 'Rejoin Match' : 'Enter Room'}
       </button>
+      ${canDeleteRoom(room.host_id) ? `<button class="btn-sm danger" data-del-room="${room.room_code}">🗑️ Delete Room</button>` : ''}
     `;
     div.querySelector('[data-enter]').onclick = () => joinExistingRoom(room.room_code);
+    const delBtn = div.querySelector('[data-del-room]');
+    if (delBtn) delBtn.onclick = () => deleteRoom(room.room_code);
     list.appendChild(div);
   });
 }
@@ -711,6 +785,7 @@ async function joinExistingRoom(code) {
 
   if (data.status === 'playing' && data.game_state?.players) {
     gameState = data.game_state;
+    gameState.turnId = gameState.turnId || 0;
     gameState.isRolling = false;
     gameState.isAnimatingMove = false;
     await initMatchArenaUI();
@@ -725,22 +800,79 @@ function enterRoom(code, name, hostId) {
   document.getElementById('roomTitleDisplay').textContent = `${name} — Code: ${code}`;
   subscribeRoom(code);
   renderSeats();
+  updateDeleteRoomButton();
 }
 
-document.getElementById('btnLeaveRoom').onclick = async () => {
-  if (!activeRoomCode) return;
+// Local cleanup after leaving or after the room was deleted
+async function exitRoomLocally() {
   leaveVoiceCall();
-  await sb.rpc('release_room_players', { target_room: activeRoomCode });
+  clearTurnTimers();
+  pendingRemoteState = null;
+  if (animLoopId) cancelAnimationFrame(animLoopId);
+  if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
   if (activeRoomChannel) {
     sb.removeChannel(activeRoomChannel);
     activeRoomChannel = null;
   }
   activeRoomCode = null;
   roomHostId = null;
+  gameState = null;
+  seats = [];
+  document.getElementById('podiumOverlay').classList.add('hidden');
+  document.getElementById('clashOverlay').classList.add('hidden');
   document.getElementById('currentRoomPanel').classList.add('hidden');
   document.getElementById('noRoomGateway').classList.remove('hidden');
+  showView('lobbyView');
   await refreshPlayers();
   await refreshRooms();
+}
+
+// Tell everyone inside the room that it was deleted
+async function announceRoomDeleted(code) {
+  if (code === activeRoomCode && activeRoomChannel) {
+    await activeRoomChannel.send({ type: 'broadcast', event: 'room_deleted', payload: {} });
+    return;
+  }
+  const ch = sb.channel(`room_${code}`, { config: { broadcast: { self: false } } });
+  await new Promise(resolve => {
+    ch.subscribe(status => {
+      if (['SUBSCRIBED', 'CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) resolve();
+    });
+  });
+  await ch.send({ type: 'broadcast', event: 'room_deleted', payload: {} });
+  sb.removeChannel(ch);
+}
+
+async function deleteRoom(code) {
+  const room = activeRooms.find(r => r.room_code === code);
+  const hostId = room?.host_id ?? (code === activeRoomCode ? roomHostId : null);
+  if (!canDeleteRoom(hostId)) {
+    return alert('Only the room host or an admin can delete this room.');
+  }
+  if (!confirm(`Delete room ${code}? Everyone inside will be removed.`)) return;
+
+  await sb.rpc('release_room_players', { target_room: code });
+  const { error } = await sb.from('game_rooms').delete().eq('room_code', code);
+  if (error) return alert('Could not delete room: ' + error.message);
+
+  try { await announceRoomDeleted(code); } catch {}
+
+  if (code === activeRoomCode) {
+    await exitRoomLocally();
+  } else {
+    await refreshPlayers();
+    await refreshRooms();
+  }
+}
+
+document.getElementById('btnDeleteRoom').onclick = () => {
+  if (activeRoomCode) deleteRoom(activeRoomCode);
+};
+
+document.getElementById('btnLeaveRoom').onclick = async () => {
+  if (!activeRoomCode) return;
+  await sb.rpc('release_room_players', { target_room: activeRoomCode });
+  await exitRoomLocally();
 };
 
 function subscribeRoom(code) {
@@ -752,7 +884,10 @@ function subscribeRoom(code) {
 
   activeRoomChannel
     .on('broadcast', { event: 'match_started' }, async ({ payload }) => {
+      clearTurnTimers();
+      pendingRemoteState = null;
       gameState = payload.gameState;
+      gameState.turnId = gameState.turnId || 0;
       gameState.players.forEach(pl => {
         if (pl.playerId && pl.playerId !== currentUser?.id) addSavedFriendId(pl.playerId);
       });
@@ -760,11 +895,12 @@ function subscribeRoom(code) {
       await initMatchArenaUI();
     })
     .on('broadcast', { event: 'dice_rolled' }, ({ payload }) => {
-      if (!gameState) return;
+      if (!gameState || payload.turnId < gameState.turnId) return;
       replayRemoteDiceRoll(payload.turnIdx, payload.roll, payload.dryYardRolls);
     })
     .on('broadcast', { event: 'token_moved' }, ({ payload }) => {
-      if (!gameState) return;
+      if (!gameState || payload.turnId < gameState.turnId || gameState.isAnimatingMove) return;
+      gameState.isRolling = false;
       gameState.turnIdx = payload.turnIdx;
       const p = gameState.players[payload.turnIdx];
       if (p) {
@@ -774,27 +910,21 @@ function subscribeRoom(code) {
     })
     .on('broadcast', { event: 'turn_passed' }, ({ payload }) => {
       if (!gameState) return;
-      if (payload.gameState) {
-        gameState = payload.gameState;
-      } else {
-        gameState.turnIdx = payload.nextTurnIdx;
-      }
-      gameState.consecutiveSixes = 0;
-      gameState.waitingForMove = false;
-      gameState.isRolling = false;
-      gameState.isAnimatingMove = false;
-      renderCornerDice();
-      renderWinProbabilities();
-      checkBotTurn();
+      applyRemoteState(payload.gameState);
     })
     .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
-      if (!gameState || !payload.gameState) return;
-      gameState = payload.gameState;
-      gameState.isRolling = false;
-      gameState.isAnimatingMove = false;
-      renderCornerDice();
-      renderWinProbabilities();
-      checkBotTurn();
+      if (!gameState) return;
+      applyRemoteState(payload.gameState);
+    })
+    .on('broadcast', { event: 'capture_clash' }, ({ payload }) => {
+      if (!gameState) return;
+      const hunter = gameState.players.find(pl => pl.seatIndex === payload.hunterSeat);
+      const victim = gameState.players.find(pl => pl.seatIndex === payload.victimSeat);
+      if (hunter && victim) triggerDualBanterClash(hunter, victim);
+    })
+    .on('broadcast', { event: 'room_deleted' }, async () => {
+      alert('The host deleted this room.');
+      await exitRoomLocally();
     })
     .on('broadcast', { event: 'room_chat' }, ({ payload }) => {
       receiveChatMessage(payload);
@@ -805,12 +935,15 @@ function subscribeRoom(code) {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `room_code=eq.${code}` }, async payload => {
       const room = payload.new;
       if (room.host_id) roomHostId = room.host_id;
+      updateDeleteRoomButton();
       seats = normalizeSeatsColors(room.seats || [], room.board_mode || boardMode);
       seats.forEach(s => {
         if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
       });
+      // Only used to bootstrap a late joiner. Never overwrites a running game.
       if (room.status === 'playing' && room.game_state?.players && !gameState) {
         gameState = room.game_state;
+        gameState.turnId = gameState.turnId || 0;
         gameState.isRolling = false;
         gameState.isAnimatingMove = false;
         await initMatchArenaUI();
@@ -826,14 +959,28 @@ function broadcastRoomEvent(event, payload) {
   activeRoomChannel.send({ type: 'broadcast', event, payload });
 }
 
+// Serialized writes: only one DB write in flight, always sends the latest state
 async function syncRoomState() {
   if (!activeRoomCode) return;
-  await sb.from('game_rooms').update({
-    board_mode: boardMode,
-    seats,
-    status: gameState ? 'playing' : 'lobby',
-    game_state: gameState || {}
-  }).eq('room_code', activeRoomCode);
+  if (syncInFlight) {
+    syncQueued = true;
+    return;
+  }
+  syncInFlight = true;
+  try {
+    await sb.from('game_rooms').update({
+      board_mode: boardMode,
+      seats,
+      status: gameState ? 'playing' : 'lobby',
+      game_state: gameState || {}
+    }).eq('room_code', activeRoomCode);
+  } finally {
+    syncInFlight = false;
+    if (syncQueued) {
+      syncQueued = false;
+      syncRoomState();
+    }
+  }
 }
 
 // --- 6. ROOM SEAT & EXCLUSIVE COLOR CONFIGURATOR ---
@@ -1140,7 +1287,7 @@ function appendChatMessageToUI(payload, isSelf) {
     : `🌍 ${isSelf ? 'You' : payload.fromName}`;
 
   div.innerHTML = `
-    <span class="chat-msg-meta">${headerLabel}</span>
+    <span class="chat-msg-meta">${escapeHtml(headerLabel)}</span>
     <span>${escapeHtml(payload.text)}</span>
   `;
   box.appendChild(div);
@@ -1148,7 +1295,7 @@ function appendChatMessageToUI(payload, isSelf) {
 }
 
 function escapeHtml(str) {
-  return str.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 // --- 9. LIVE WEBRTC AUDIO VOICE CALL ---
@@ -1281,7 +1428,58 @@ async function handleRtcSignal(payload) {
   }
 }
 
-// --- 10. MULTIPLAYER TURN LOCK, SILENT PITY-6 RULE, WATCHDOG & GAME ENGINE ---
+// --- 10. TURN SEQUENCING (turnId), MULTIPLAYER TURN LOCK, PITY-6, WATCHDOG & GAME ENGINE ---
+
+function clearTurnTimers() {
+  turnTimers.forEach(clearTimeout);
+  turnTimers = [];
+}
+
+// Runs fn only if the turn has not advanced since scheduling (no stale timer ever fires)
+function afterDelay(ms, fn) {
+  if (!gameState) return;
+  const stamp = gameState.turnId;
+  const id = setTimeout(() => {
+    turnTimers = turnTimers.filter(t => t !== id);
+    if (gameState && gameState.turnId === stamp) fn();
+  }, ms);
+  turnTimers.push(id);
+}
+
+function bumpTurnId() {
+  gameState.turnId = (gameState.turnId || 0) + 1;
+}
+
+// Accepts a remote game state only if it is not older than ours.
+// Never swaps the gameState object in the middle of a token hop animation.
+function applyRemoteState(incoming) {
+  if (!incoming || !gameState) return;
+  const incomingId = incoming.turnId || 0;
+  if (incomingId < (gameState.turnId || 0)) return;
+
+  if (gameState.isAnimatingMove) {
+    if (!pendingRemoteState || incomingId >= (pendingRemoteState.turnId || 0)) {
+      pendingRemoteState = incoming;
+    }
+    return;
+  }
+
+  clearTurnTimers();
+  gameState = incoming;
+  gameState.isRolling = false;
+  gameState.isAnimatingMove = false;
+  renderCornerDice();
+  renderWinProbabilities();
+  checkBotTurn();
+}
+
+function flushPendingRemoteState() {
+  if (!pendingRemoteState) return;
+  const s = pendingRemoteState;
+  pendingRemoteState = null;
+  applyRemoteState(s);
+}
+
 function isMyTurnToAct() {
   if (!gameState) return false;
   const active = gameState.players[gameState.turnIdx];
@@ -1318,6 +1516,7 @@ function startTurnWatchdog() {
         gameState.waitingForMove = false;
         stuckTicks = 0;
         renderCornerDice();
+        flushPendingRemoteState();
         checkBotTurn();
       }
     } else if (active && active.isBot && amIHostOrOffline()) {
@@ -1369,10 +1568,14 @@ document.getElementById('btnStartMatch').onclick = async () => {
   const trackTotal = boardMode === 6 ? 78 : 52;
   const stepGap = 13;
 
+  clearTurnTimers();
+  pendingRemoteState = null;
+
   gameState = {
     boardMode,
     trackTotal,
     turnIdx: 0,
+    turnId: 0,
     consecutiveSixes: 0,
     waitingForMove: false,
     isRolling: false,
@@ -1452,6 +1655,7 @@ function replayRemoteDiceRoll(turnIdx, finalRoll, dryYardRolls) {
   gameState.turnIdx = turnIdx;
   const p = gameState.players[turnIdx];
   if (!p) return;
+  const stamp = gameState.turnId;
 
   lastLandedTurnIdx = null;
   gameState.isRolling = true;
@@ -1465,6 +1669,7 @@ function replayRemoteDiceRoll(turnIdx, finalRoll, dryYardRolls) {
 
   setTimeout(() => {
     clearInterval(cycleInterval);
+    if (!gameState || gameState.turnId !== stamp) return;   // state moved on, ignore
     gameState.isRolling = false;
     p.lastDice = finalRoll;
     if (typeof dryYardRolls === 'number') p.dryYardRolls = dryYardRolls;
@@ -1474,7 +1679,10 @@ function replayRemoteDiceRoll(turnIdx, finalRoll, dryYardRolls) {
 }
 
 function triggerDiceRoll(isBotAction = false) {
+  if (!gameState || gameState.isRolling || gameState.isAnimatingMove || gameState.waitingForMove) return;
+
   const turnIdx = gameState.turnIdx;
+  const turnId = gameState.turnId;
   const p = gameState.players[turnIdx];
   const roll = rollWithPityRule(p);
 
@@ -1488,7 +1696,7 @@ function triggerDiceRoll(isBotAction = false) {
     p.dryYardRolls = 0;
   }
 
-  broadcastRoomEvent('dice_rolled', { turnIdx, roll, dryYardRolls: p.dryYardRolls });
+  broadcastRoomEvent('dice_rolled', { turnIdx, roll, dryYardRolls: p.dryYardRolls, turnId });
 
   lastLandedTurnIdx = null;
   gameState.isRolling = true;
@@ -1501,6 +1709,7 @@ function triggerDiceRoll(isBotAction = false) {
 
   setTimeout(() => {
     clearInterval(cycleInterval);
+    if (!gameState || gameState.turnId !== turnId) return;   // state replaced/advanced meanwhile
     gameState.isRolling = false;
     p.lastDice = roll;
     lastLandedTurnIdx = turnIdx;
@@ -1513,9 +1722,7 @@ function triggerDiceRoll(isBotAction = false) {
       gameState.consecutiveSixes += 1;
       if (gameState.consecutiveSixes === 3) {
         gameState.consecutiveSixes = 0;
-        setTimeout(() => {
-          if (gameState && gameState.turnIdx === turnIdx) nextTurn();
-        }, 700);
+        afterDelay(700, nextTurn);
         return;
       }
     } else {
@@ -1524,15 +1731,8 @@ function triggerDiceRoll(isBotAction = false) {
 
     const movable = getMovableTokens(p, roll);
     if (movable.length === 0) {
-      if (roll === 6) {
-        setTimeout(() => {
-          if (gameState && gameState.turnIdx === turnIdx) checkBotTurn();
-        }, 650);
-      } else {
-        setTimeout(() => {
-          if (gameState && gameState.turnIdx === turnIdx) nextTurn();
-        }, 700);
-      }
+      if (roll === 6) afterDelay(650, checkBotTurn);
+      else afterDelay(700, nextTurn);
       return;
     }
 
@@ -1542,21 +1742,18 @@ function triggerDiceRoll(isBotAction = false) {
 
     const distinctMovablePositions = new Set(movable.map(idx => p.tokens[idx]));
     if ((allInYardBeforeRoll && roll === 6) || movable.length === 1 || distinctMovablePositions.size === 1) {
-      setTimeout(() => {
-        if (gameState && gameState.turnIdx === turnIdx && gameState.waitingForMove) {
-          initiateTokenMove(movable[0]);
-        }
-      }, 280);
+      afterDelay(280, () => {
+        if (gameState.waitingForMove) initiateTokenMove(movable[0]);
+      });
       return;
     }
 
     if (p.isBot) {
-      setTimeout(() => {
-        if (gameState && gameState.turnIdx === turnIdx && gameState.waitingForMove) {
-          const bestToken = chooseSmartBotToken(p, movable, roll);
-          initiateTokenMove(bestToken);
+      afterDelay(550, () => {
+        if (gameState.waitingForMove) {
+          initiateTokenMove(chooseSmartBotToken(p, movable, roll));
         }
-      }, 550);
+      });
     }
   }, 900);
 }
@@ -1579,7 +1776,7 @@ function chooseSmartBotToken(bot, movable, roll) {
 
   const enemyGlobalTiles = [];
   gameState.players.forEach(other => {
-    if (other === bot) return;
+    if (other.seatIndex === bot.seatIndex) return;
     other.tokens.forEach(tPos => {
       if (tPos >= 0 && tPos < trackTotal - 1) {
         enemyGlobalTiles.push((other.startOffset + tPos) % trackTotal);
@@ -1645,16 +1842,19 @@ function chooseSmartBotToken(bot, movable, roll) {
 }
 
 function initiateTokenMove(tokenIdx) {
+  if (!gameState || gameState.isAnimatingMove) return;
   const p = gameState.players[gameState.turnIdx];
   broadcastRoomEvent('token_moved', {
     turnIdx: gameState.turnIdx,
     tokenIdx,
-    roll: p.lastDice
+    roll: p.lastDice,
+    turnId: gameState.turnId
   });
   executeAnimatedMove(tokenIdx, false);
 }
 
 async function executeAnimatedMove(tokenIdx, isRemoteReplay = false) {
+  if (!gameState || gameState.isAnimatingMove) return;
   gameState.waitingForMove = false;
   gameState.isAnimatingMove = true;
 
@@ -1676,7 +1876,7 @@ async function executeAnimatedMove(tokenIdx, isRemoteReplay = false) {
   }
 
   gameState.isAnimatingMove = false;
-  finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay);
+  finalizeTokenLanding(gameState.players[pIdx], tokenIdx, roll, isRemoteReplay);
 }
 
 function animateSingleHop(playerIdx, tokenIdx, from, to) {
@@ -1706,47 +1906,57 @@ function animateSingleHop(playerIdx, tokenIdx, from, to) {
 }
 
 function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
-  const newPos = p.tokens[tokenIdx];
+  const hunterIdx = gameState.turnIdx;
   const homeGoal = gameState.trackTotal + 4;
-  let capturedSomeone = false;
-  let enteredDestination = (newPos === homeGoal);
+  const newPos = p.tokens[tokenIdx];
+  const enteredDestination = (newPos === homeGoal);
+  const captured = [];
 
   if (newPos < gameState.trackTotal - 1) {
     const globalTile = (p.startOffset + newPos) % gameState.trackTotal;
     if (!SAFE_TILES.includes(globalTile)) {
-      gameState.players.forEach(victim => {
-        if (victim === p) return;
+      gameState.players.forEach((victim, victimPlayerIdx) => {
+        // Never compare object references: gameState can be replaced by JSON from other clients
+        if (victimPlayerIdx === hunterIdx || victim.seatIndex === p.seatIndex) return;
         victim.tokens.forEach((vPos, vIdx) => {
-          if (vPos >= 0 && vPos < gameState.trackTotal - 1) {
-            const vGlobal = (victim.startOffset + vPos) % gameState.trackTotal;
-            if (vGlobal === globalTile) {
-              const hitCoords = getBaseTileCoords(victim, vIdx);
-              knifeStab = { x: hitCoords.x, y: hitCoords.y, startTime: performance.now() };
-              capturedSomeone = true;
+          if (vPos < 0 || vPos >= gameState.trackTotal - 1) return;
+          const vGlobal = (victim.startOffset + vPos) % gameState.trackTotal;
+          if (vGlobal !== globalTile) return;
 
-              setTimeout(() => {
-                victim.tokens[vIdx] = -1;
-                knifeStab = null;
-                triggerDualBanterClash(p, victim);
-                renderWinProbabilities();
-                if (!isRemoteReplay) {
-                  broadcastRoomEvent('state_sync', { gameState });
-                  syncRoomState();
-                }
-              }, 600);
-            }
-          }
+          const coords = getBaseTileCoords(victim, vIdx);
+          victim.tokens[vIdx] = -1;                 // synchronous, before any broadcast or DB save
+          captured.push({ victim, coords });
         });
       });
     }
   }
 
+  const capturedSomeone = captured.length > 0;
+
+  if (capturedSomeone) {
+    knifeStab = { x: captured[0].coords.x, y: captured[0].coords.y, startTime: performance.now() };
+    setTimeout(() => { knifeStab = null; }, 600);
+
+    // Only the player who made the move announces the clash; everyone else shows it from the event
+    if (!isRemoteReplay) {
+      const victim = captured[0].victim;
+      broadcastRoomEvent('capture_clash', { hunterSeat: p.seatIndex, victimSeat: victim.seatIndex });
+      triggerDualBanterClash(p, victim);
+    }
+  }
+
+  if (!isRemoteReplay) {
+    bumpTurnId();
+    broadcastRoomEvent('state_sync', { gameState });
+    syncRoomState();
+  }
+
   renderWinProbabilities();
   renderCornerDice();
-  if (!isRemoteReplay) syncRoomState();
 
   if (p.tokens.every(t => t === homeGoal)) {
     triggerVictoryPodium(p);
+    flushPendingRemoteState();
     return;
   }
 
@@ -1754,16 +1964,18 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
     showGoalToast(p);
   }
 
-  if (isRemoteReplay) return;
+  if (isRemoteReplay) {
+    flushPendingRemoteState();
+    return;
+  }
 
-  const delay = capturedSomeone ? 700 : 150;
-  setTimeout(() => {
+  afterDelay(capturedSomeone ? 700 : 150, () => {
     if (roll === 6 || capturedSomeone || enteredDestination) {
       checkBotTurn();
     } else {
       nextTurn();
     }
-  }, delay);
+  });
 }
 
 function showGoalToast(player) {
@@ -1783,7 +1995,7 @@ function triggerVictoryPodium(winner) {
 
   const losersBox = document.getElementById('losersList');
   losersBox.innerHTML = '';
-  gameState.players.filter(pl => pl !== winner).forEach(loser => {
+  gameState.players.filter(pl => pl.seatIndex !== winner.seatIndex).forEach(loser => {
     const div = document.createElement('div');
     div.className = 'loser-item';
     div.innerHTML = `
@@ -1799,6 +2011,8 @@ function triggerVictoryPodium(winner) {
 
 document.getElementById('btnPodiumExit').onclick = () => {
   document.getElementById('podiumOverlay').classList.add('hidden');
+  clearTurnTimers();
+  pendingRemoteState = null;
   if (animLoopId) cancelAnimationFrame(animLoopId);
   if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
   gameState = null;
@@ -1806,12 +2020,15 @@ document.getElementById('btnPodiumExit').onclick = () => {
 };
 
 function nextTurn() {
+  if (!gameState) return;
+  clearTurnTimers();
   lastLandedTurnIdx = null;
   gameState.consecutiveSixes = 0;
   gameState.turnIdx = (gameState.turnIdx + 1) % gameState.players.length;
   gameState.waitingForMove = false;
   gameState.isRolling = false;
   gameState.isAnimatingMove = false;
+  bumpTurnId();
   renderCornerDice();
   renderWinProbabilities();
   broadcastRoomEvent('turn_passed', { nextTurnIdx: gameState.turnIdx, gameState });
@@ -1822,11 +2039,14 @@ function nextTurn() {
 function checkBotTurn() {
   const p = gameState?.players[gameState.turnIdx];
   if (p && p.isBot && amIHostOrOffline()) {
-    setTimeout(() => triggerDiceRoll(true), 600);
+    afterDelay(600, () => triggerDiceRoll(true));
   }
 }
 
 function triggerDualBanterClash(hunter, victim) {
+  // Guard: a player can never "kill" themselves
+  if (!hunter || !victim || hunter.seatIndex === victim.seatIndex) return;
+
   document.getElementById('clashHunterImg').src = hunter.avatar_url;
   document.getElementById('clashHunterName').textContent = hunter.username;
   document.getElementById('clashHunterQuote').textContent = `"${hunter.hunter_line}"`;
@@ -1835,9 +2055,13 @@ function triggerDualBanterClash(hunter, victim) {
   document.getElementById('clashVictimName').textContent = victim.username;
   document.getElementById('clashVictimQuote').textContent = `"${victim.victim_line}"`;
 
+  const headline = document.getElementById('clashHeadline');
+  if (headline) headline.textContent = `${hunter.username} killed ${victim.username}!`;
+
   const overlay = document.getElementById('clashOverlay');
   overlay.classList.remove('hidden');
-  setTimeout(() => overlay.classList.add('hidden'), 3000);
+  clearTimeout(triggerDualBanterClash._hideTimer);
+  triggerDualBanterClash._hideTimer = setTimeout(() => overlay.classList.add('hidden'), 3000);
 }
 
 // --- 11. DESIGNATED CORNER DICE SQUARES (OPAQUE, NO BADGE, NEVER BLANK) ---
@@ -2299,6 +2523,8 @@ function startBoardAnimationLoop() {
 document.getElementById('btnExitGame').onclick = () => {
   if (animLoopId) cancelAnimationFrame(animLoopId);
   if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
+  clearTurnTimers();
+  pendingRemoteState = null;
   leaveVoiceCall();
   gameState = null;
   showView('lobbyView');
