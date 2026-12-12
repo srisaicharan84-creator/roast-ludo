@@ -1,6 +1,7 @@
 const SUPABASE_URL = 'https://ywqwixrvglpmjeshaase.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_PQOxOJzC1RufAkLmFozx8A_SC1-AqYh';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 // Clockwise color palette (index corresponds to board corner/arm)
 const COLORS_4 = [
   { name: 'Red', hex: '#dc2626', dot: '🔴' },
@@ -59,8 +60,9 @@ let heartbeatTimer = null;
 let inviteChannel = null;
 let pendingInviteRoomCode = new URLSearchParams(window.location.search).get('room');
 
-// Animation states
+// Animation & Watchdog states
 let animLoopId = null;
+let turnWatchdogTimer = null;
 let jumpingToken = null;
 let knifeStab = null;
 let lastLandedTurnIdx = null;
@@ -77,10 +79,10 @@ const RTC_CONFIG = {
   ]
 };
 
-// Silent Pity-6 Mercy Rule: after 5 dry rolls while all 4 tokens are in home yard, 6th roll forces 6
+// Silent Pity-6 Mercy Rule: after 10 dry rolls while all 4 tokens are in home yard, 11th roll forces 6
 function rollWithPityRule(player) {
   const allInYard = player.tokens.every(pos => pos === -1);
-  if (allInYard && (player.dryYardRolls || 0) >= 8) {
+  if (allInYard && (player.dryYardRolls || 0) >= 10) {
     return 6;
   }
   const arr = new Uint32Array(1);
@@ -446,7 +448,7 @@ document.getElementById('btnWhatsappInvite').onclick = () => {
   const msg = activeRoomCode
     ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
     : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
-  window.open(`[https://wa.me/?text=$](https://wa.me/?text=$){encodeURIComponent(msg)}`, '_blank');
+  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
 };
 
 function setupRealtimeInvites() {
@@ -709,6 +711,8 @@ async function joinExistingRoom(code) {
 
   if (data.status === 'playing' && data.game_state?.players) {
     gameState = data.game_state;
+    gameState.isRolling = false;
+    gameState.isAnimatingMove = false;
     await initMatchArenaUI();
   }
 }
@@ -770,10 +774,24 @@ function subscribeRoom(code) {
     })
     .on('broadcast', { event: 'turn_passed' }, ({ payload }) => {
       if (!gameState) return;
-      gameState.turnIdx = payload.nextTurnIdx;
+      if (payload.gameState) {
+        gameState = payload.gameState;
+      } else {
+        gameState.turnIdx = payload.nextTurnIdx;
+      }
       gameState.consecutiveSixes = 0;
       gameState.waitingForMove = false;
       gameState.isRolling = false;
+      gameState.isAnimatingMove = false;
+      renderCornerDice();
+      renderWinProbabilities();
+      checkBotTurn();
+    })
+    .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
+      if (!gameState || !payload.gameState) return;
+      gameState = payload.gameState;
+      gameState.isRolling = false;
+      gameState.isAnimatingMove = false;
       renderCornerDice();
       renderWinProbabilities();
       checkBotTurn();
@@ -786,12 +804,15 @@ function subscribeRoom(code) {
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `room_code=eq.${code}` }, async payload => {
       const room = payload.new;
+      if (room.host_id) roomHostId = room.host_id;
       seats = normalizeSeatsColors(room.seats || [], room.board_mode || boardMode);
       seats.forEach(s => {
         if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
       });
       if (room.status === 'playing' && room.game_state?.players && !gameState) {
         gameState = room.game_state;
+        gameState.isRolling = false;
+        gameState.isAnimatingMove = false;
         await initMatchArenaUI();
       } else if (!gameState) {
         renderSeats();
@@ -1260,7 +1281,7 @@ async function handleRtcSignal(payload) {
   }
 }
 
-// --- 10. MULTIPLAYER TURN LOCK, SILENT PITY-6 RULE, HUNTER-KILLER BOTS & GAME ENGINE ---
+// --- 10. MULTIPLAYER TURN LOCK, SILENT PITY-6 RULE, WATCHDOG & GAME ENGINE ---
 function isMyTurnToAct() {
   if (!gameState) return false;
   const active = gameState.players[gameState.turnIdx];
@@ -1272,8 +1293,34 @@ function isMyTurnToAct() {
 }
 
 function amIHostOrOffline() {
-  if (!activeRoomCode || !roomHostId || !currentUser) return true;
-  return roomHostId === currentUser.id;
+  if (!activeRoomCode || !currentUser || !gameState) return true;
+  if (roomHostId === currentUser.id) return true;
+  const hostStillInMatch = gameState.players.some(p => !p.isBot && p.playerId === roomHostId);
+  if (!hostStillInMatch) {
+    const firstHuman = gameState.players.find(p => !p.isBot);
+    return firstHuman?.playerId === currentUser.id;
+  }
+  return false;
+}
+
+function startTurnWatchdog() {
+  if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
+  let stuckTicks = 0;
+  turnWatchdogTimer = setInterval(() => {
+    if (!gameState) return;
+    if (gameState.isRolling || gameState.isAnimatingMove) {
+      stuckTicks++;
+      if (stuckTicks >= 4) {
+        gameState.isRolling = false;
+        gameState.isAnimatingMove = false;
+        stuckTicks = 0;
+        renderCornerDice();
+        checkBotTurn();
+      }
+    } else {
+      stuckTicks = 0;
+    }
+  }, 2500);
 }
 
 async function initMatchArenaUI() {
@@ -1285,6 +1332,7 @@ async function initMatchArenaUI() {
   renderCornerDice();
   renderWinProbabilities();
   startBoardAnimationLoop();
+  startTurnWatchdog();
 }
 
 document.getElementById('btnStartMatch').onclick = async () => {
@@ -1379,6 +1427,7 @@ function replayRemoteDiceRoll(turnIdx, finalRoll, dryYardRolls) {
 
   lastLandedTurnIdx = null;
   gameState.isRolling = true;
+  gameState.waitingForMove = false;
   renderCornerDice();
 
   const cycleInterval = setInterval(() => {
@@ -1462,6 +1511,7 @@ function triggerDiceRoll(isBotAction = false) {
     }
 
     gameState.waitingForMove = true;
+    renderCornerDice();
     if (p.isBot) {
       setTimeout(() => {
         const bestToken = chooseSmartBotToken(p, movable, roll);
@@ -1639,7 +1689,10 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
                 knifeStab = null;
                 triggerDualBanterClash(p, victim);
                 renderWinProbabilities();
-                if (!isRemoteReplay) syncRoomState();
+                if (!isRemoteReplay) {
+                  broadcastRoomEvent('state_sync', { gameState });
+                  syncRoomState();
+                }
               }, 600);
             }
           }
@@ -1706,6 +1759,7 @@ function triggerVictoryPodium(winner) {
 document.getElementById('btnPodiumExit').onclick = () => {
   document.getElementById('podiumOverlay').classList.add('hidden');
   if (animLoopId) cancelAnimationFrame(animLoopId);
+  if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
   gameState = null;
   showView('lobbyView');
 };
@@ -1715,15 +1769,17 @@ function nextTurn() {
   gameState.consecutiveSixes = 0;
   gameState.turnIdx = (gameState.turnIdx + 1) % gameState.players.length;
   gameState.waitingForMove = false;
+  gameState.isRolling = false;
+  gameState.isAnimatingMove = false;
   renderCornerDice();
   renderWinProbabilities();
-  broadcastRoomEvent('turn_passed', { nextTurnIdx: gameState.turnIdx });
+  broadcastRoomEvent('turn_passed', { nextTurnIdx: gameState.turnIdx, gameState });
   syncRoomState();
   checkBotTurn();
 }
 
 function checkBotTurn() {
-  const p = gameState.players[gameState.turnIdx];
+  const p = gameState?.players[gameState.turnIdx];
   if (p && p.isBot && amIHostOrOffline()) {
     setTimeout(() => triggerDiceRoll(true), 600);
   }
@@ -1743,7 +1799,7 @@ function triggerDualBanterClash(hunter, victim) {
   setTimeout(() => overlay.classList.add('hidden'), 3000);
 }
 
-// --- 11. DESIGNATED CORNER DICE SQUARES (NO BADGE, NEVER BLANK/BLACK) ---
+// --- 11. DESIGNATED CORNER DICE SQUARES (OPAQUE, NO BADGE, NEVER BLANK) ---
 function renderCornerDice() {
   const layer = document.getElementById('diceLayer');
   if (!layer || !gameState) return;
@@ -2201,6 +2257,7 @@ function startBoardAnimationLoop() {
 
 document.getElementById('btnExitGame').onclick = () => {
   if (animLoopId) cancelAnimationFrame(animLoopId);
+  if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
   leaveVoiceCall();
   gameState = null;
   showView('lobbyView');
