@@ -1,6 +1,13 @@
 const SUPABASE_URL = 'https://ywqwixrvglpmjeshaase.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_PQOxOJzC1RufAkLmFozx8A_SC1-AqYh';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Null-safe DOM event binder so missing/cached HTML elements never crash script execution
+function bindEvent(id, prop, handler) {
+  const el = document.getElementById(id);
+  if (el) el[prop] = handler;
+}
+
 // Clockwise color palette (index corresponds to board corner/arm)
 const COLORS_4 = [
   { name: 'Red', hex: '#dc2626', dot: '🔴' },
@@ -167,8 +174,8 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const isLogin = btn.dataset.tab === 'login';
-    document.getElementById('loginForm').classList.toggle('hidden', !isLogin);
-    document.getElementById('registerForm').classList.toggle('hidden', isLogin);
+    document.getElementById('loginForm')?.classList.toggle('hidden', !isLogin);
+    document.getElementById('registerForm')?.classList.toggle('hidden', isLogin);
   };
 });
 
@@ -181,10 +188,11 @@ async function uploadAvatar(file, username) {
   return data.publicUrl;
 }
 
-document.getElementById('loginForm').onsubmit = async (e) => {
+bindEvent('loginForm', 'onsubmit', async (e) => {
   e.preventDefault();
-  const username = document.getElementById('loginUser').value.trim();
-  const pin = document.getElementById('loginPin').value.trim();
+  const username = document.getElementById('loginUser')?.value.trim() || '';
+  const pin = document.getElementById('loginPin')?.value.trim() || '';
+  const authMsg = document.getElementById('authMsg');
 
   const { data, error } = await sb
     .from('players')
@@ -194,11 +202,11 @@ document.getElementById('loginForm').onsubmit = async (e) => {
     .single();
 
   if (error || !data) {
-    document.getElementById('authMsg').textContent = 'Invalid name or 4-digit PIN.';
+    if (authMsg) authMsg.textContent = 'Invalid name or 4-digit PIN.';
     return;
   }
 
-  // Block duplicate login: another live tab/device already owns this account
+  // Block duplicate login if session_token column exists and another live tab/device owns it
   const myToken = getMySessionToken();
   const otherSessionAlive =
     data.session_token &&
@@ -207,32 +215,44 @@ document.getElementById('loginForm').onsubmit = async (e) => {
     (Date.now() - new Date(data.last_seen).getTime() < 60000);
 
   if (otherSessionAlive) {
-    document.getElementById('authMsg').textContent =
-      `${data.username} is already logged in on another device/tab. Log out there, or wait a minute and retry.`;
+    if (authMsg) {
+      authMsg.textContent =
+        `${data.username} is already logged in on another device/tab. Log out there, or wait a minute and retry.`;
+    }
     return;
   }
 
-  await sb.from('players')
+  // Try updating session_token + last_seen; fall back to last_seen only if column isn't migrated yet
+  const { error: tokErr } = await sb.from('players')
     .update({ session_token: myToken, last_seen: new Date().toISOString() })
     .eq('id', data.id);
-  data.session_token = myToken;
-  enterApp(data);
-};
 
-document.getElementById('registerForm').onsubmit = async (e) => {
+  if (tokErr) {
+    await sb.from('players')
+      .update({ last_seen: new Date().toISOString() })
+      .eq('id', data.id);
+  } else {
+    data.session_token = myToken;
+  }
+
+  enterApp(data);
+});
+
+bindEvent('registerForm', 'onsubmit', async (e) => {
   e.preventDefault();
-  const username = document.getElementById('regUser').value.trim();
-  const pin = document.getElementById('regPin').value.trim();
-  const file = document.getElementById('regPhoto').files[0];
-  const hunter_line = document.getElementById('regHunter').value.trim();
-  const victim_line = document.getElementById('regVictim').value.trim();
+  const username = document.getElementById('regUser')?.value.trim() || '';
+  const pin = document.getElementById('regPin')?.value.trim() || '';
+  const file = document.getElementById('regPhoto')?.files[0];
+  const hunter_line = document.getElementById('regHunter')?.value.trim() || 'Back to spawn!';
+  const victim_line = document.getElementById('regVictim')?.value.trim() || 'Pure luck!';
   const goal_line = document.getElementById('regGoal')?.value.trim() || 'Safe in the destination!';
   const win_line = document.getElementById('regWin')?.value.trim() || 'Bow down to the Ludo King!';
   const lose_line = document.getElementById('regLose')?.value.trim() || 'Rigged dice! Rematch now!';
+  const authMsg = document.getElementById('authMsg');
 
   try {
     const avatar_url = await uploadAvatar(file, username);
-    const { data, error } = await sb
+    let { data, error } = await sb
       .from('players')
       .insert([{
         username, pin, avatar_url, hunter_line, victim_line, goal_line, win_line, lose_line,
@@ -242,23 +262,38 @@ document.getElementById('registerForm').onsubmit = async (e) => {
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      // Retry without session_token if column hasn't been created yet
+      const retry = await sb
+        .from('players')
+        .insert([{
+          username, pin, avatar_url, hunter_line, victim_line, goal_line, win_line, lose_line,
+          last_seen: new Date().toISOString()
+        }])
+        .select()
+        .single();
+      if (retry.error) throw retry.error;
+      data = retry.data;
+    }
+
     enterApp(data);
   } catch (err) {
-    document.getElementById('authMsg').textContent = err.message;
+    if (authMsg) authMsg.textContent = err.message;
   }
-};
+});
 
 async function enterApp(user) {
   currentUser = user;
-  document.getElementById('authView').classList.add('hidden');
-  document.getElementById('userBadge').classList.remove('hidden');
-  document.getElementById('navAvatar').src = user.avatar_url;
-  document.getElementById('navName').textContent = user.username;
+  document.getElementById('authView')?.classList.add('hidden');
+  document.getElementById('userBadge')?.classList.remove('hidden');
+  const navAvatar = document.getElementById('navAvatar');
+  const navName = document.getElementById('navName');
+  if (navAvatar) navAvatar.src = user.avatar_url;
+  if (navName) navName.textContent = user.username;
 
   if (user.is_admin) {
-    document.getElementById('adminTag').classList.remove('hidden');
-    document.getElementById('btnAdminPanel').classList.remove('hidden');
+    document.getElementById('adminTag')?.classList.remove('hidden');
+    document.getElementById('btnAdminPanel')?.classList.remove('hidden');
   }
 
   populateEditDrawerFields(user);
@@ -287,23 +322,22 @@ function populateEditDrawerFields(user) {
 
 function showView(viewId) {
   ['authView', 'adminView', 'lobbyView', 'gameView'].forEach(id => {
-    document.getElementById(id).classList.toggle('hidden', id !== viewId);
+    document.getElementById(id)?.classList.toggle('hidden', id !== viewId);
   });
   const isGame = viewId === 'gameView';
-  document.getElementById('btnExitGame').classList.toggle('hidden', !isGame);
-  document.getElementById('btnLogout').classList.toggle('hidden', isGame);
+  document.getElementById('btnExitGame')?.classList.toggle('hidden', !isGame);
+  document.getElementById('btnLogout')?.classList.toggle('hidden', isGame);
   if (currentUser?.is_admin) {
-    document.getElementById('btnAdminPanel').classList.toggle('hidden', isGame);
+    document.getElementById('btnAdminPanel')?.classList.toggle('hidden', isGame);
   }
   if (!isGame) {
     leaveVoiceCall();
   }
 }
 
-document.getElementById('btnLogout').onclick = async () => {
+bindEvent('btnLogout', 'onclick', async () => {
   if (currentUser) {
     try {
-      // release the account so it can be used on another device right away
       await sb.from('players')
         .update({ session_token: null })
         .eq('id', currentUser.id)
@@ -311,43 +345,45 @@ document.getElementById('btnLogout').onclick = async () => {
     } catch {}
   }
   location.reload();
-};
+});
 
 // --- 3. HOME PAGE: SEARCH FRIEND & FRIENDS LIST ---
-document.getElementById('btnToggleSearchFriend').onclick = () => {
+bindEvent('btnToggleSearchFriend', 'onclick', () => {
   const searchPanel = document.getElementById('searchFriendPanel');
   const friendsPanel = document.getElementById('friendsListPanel');
-  friendsPanel.classList.add('hidden');
-  searchPanel.classList.toggle('hidden');
-  if (!searchPanel.classList.contains('hidden')) {
+  friendsPanel?.classList.add('hidden');
+  searchPanel?.classList.toggle('hidden');
+  if (searchPanel && !searchPanel.classList.contains('hidden')) {
     const inp = document.getElementById('lobbyPlayerSearch');
-    inp.value = '';
-    renderLobbySquadSearch('');
-    inp.focus();
+    if (inp) {
+      inp.value = '';
+      renderLobbySquadSearch('');
+      inp.focus();
+    }
   }
-};
+});
 
-document.getElementById('btnCloseSearchPanel').onclick = () => {
-  document.getElementById('searchFriendPanel').classList.add('hidden');
-};
+bindEvent('btnCloseSearchPanel', 'onclick', () => {
+  document.getElementById('searchFriendPanel')?.classList.add('hidden');
+});
 
-document.getElementById('btnToggleFriendsList').onclick = () => {
+bindEvent('btnToggleFriendsList', 'onclick', () => {
   const friendsPanel = document.getElementById('friendsListPanel');
   const searchPanel = document.getElementById('searchFriendPanel');
-  searchPanel.classList.add('hidden');
-  friendsPanel.classList.toggle('hidden');
-  if (!friendsPanel.classList.contains('hidden')) {
+  searchPanel?.classList.add('hidden');
+  friendsPanel?.classList.toggle('hidden');
+  if (friendsPanel && !friendsPanel.classList.contains('hidden')) {
     renderMyFriendsList();
   }
-};
+});
 
-document.getElementById('btnCloseFriendsPanel').onclick = () => {
-  document.getElementById('friendsListPanel').classList.add('hidden');
-};
+bindEvent('btnCloseFriendsPanel', 'onclick', () => {
+  document.getElementById('friendsListPanel')?.classList.add('hidden');
+});
 
-document.getElementById('lobbyPlayerSearch').oninput = (e) => {
+bindEvent('lobbyPlayerSearch', 'oninput', (e) => {
   renderLobbySquadSearch(e.target.value.trim());
-};
+});
 
 function renderLobbySquadSearch(query = '') {
   const grid = document.getElementById('lobbyRosterResults');
@@ -399,10 +435,13 @@ function renderLobbySquadSearch(query = '') {
       };
     }
 
-    card.querySelector('.btn-invite-friend').onclick = async () => {
-      addSavedFriendId(p.id);
-      await handleInviteFriendAction(p);
-    };
+    const invBtn = card.querySelector('.btn-invite-friend');
+    if (invBtn) {
+      invBtn.onclick = async () => {
+        addSavedFriendId(p.id);
+        await handleInviteFriendAction(p);
+      };
+    }
 
     grid.appendChild(card);
   });
@@ -436,7 +475,8 @@ function renderMyFriendsList() {
       </div>
     `;
 
-    card.querySelector('.btn-invite-friend').onclick = () => handleInviteFriendAction(p);
+    const invBtn = card.querySelector('.btn-invite-friend');
+    if (invBtn) invBtn.onclick = () => handleInviteFriendAction(p);
     grid.appendChild(card);
   });
 }
@@ -460,7 +500,7 @@ async function handleInviteFriendAction(targetPlayer) {
   }
 
   if (avail.state === 'free') {
-    await inviteChannel.send({
+    await inviteChannel?.send({
       type: 'broadcast',
       event: 'room_invite',
       payload: {
@@ -486,21 +526,21 @@ function getInviteUrl() {
   return url.toString();
 }
 
-document.getElementById('btnCopyInviteLink').onclick = async () => {
+bindEvent('btnCopyInviteLink', 'onclick', async () => {
   const link = getInviteUrl();
   await navigator.clipboard.writeText(link);
   alert(activeRoomCode
     ? `Room ${activeRoomCode} invite link copied!\n${link}`
     : `Game invite link copied!\n${link}`);
-};
+});
 
-document.getElementById('btnWhatsappInvite').onclick = () => {
+bindEvent('btnWhatsappInvite', 'onclick', () => {
   const link = getInviteUrl();
   const msg = activeRoomCode
     ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
     : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
   window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
-};
+});
 
 function setupRealtimeInvites() {
   if (inviteChannel) sb.removeChannel(inviteChannel);
@@ -517,18 +557,21 @@ function setupRealtimeInvites() {
 function showIncomingInviteBanner(payload) {
   const banner = document.getElementById('inviteAlert');
   if (!banner) return;
-  document.getElementById('invAlertAvatar').src = payload.fromAvatar;
-  document.getElementById('invAlertTitle').textContent = `${payload.fromName} invited you!`;
-  document.getElementById('invAlertText').textContent = `Join Ludo Room ${payload.roomCode} now?`;
+  const av = document.getElementById('invAlertAvatar');
+  const title = document.getElementById('invAlertTitle');
+  const text = document.getElementById('invAlertText');
+  if (av) av.src = payload.fromAvatar;
+  if (title) title.textContent = `${payload.fromName} invited you!`;
+  if (text) text.textContent = `Join Ludo Room ${payload.roomCode} now?`;
   banner.classList.remove('hidden');
 
-  document.getElementById('btnAcceptInvite').onclick = async () => {
+  bindEvent('btnAcceptInvite', 'onclick', async () => {
     banner.classList.add('hidden');
     await joinExistingRoom(payload.roomCode);
-  };
-  document.getElementById('btnDismissInvite').onclick = () => {
+  });
+  bindEvent('btnDismissInvite', 'onclick', () => {
     banner.classList.add('hidden');
-  };
+  });
 }
 
 // --- 4. ADMIN CONTROL & SELF-UPDATE ---
@@ -543,20 +586,20 @@ async function refreshPlayers() {
   }
 }
 
-document.getElementById('btnAdminPanel').onclick = () => {
+bindEvent('btnAdminPanel', 'onclick', () => {
   if (!currentUser?.is_admin) return;
   showView('adminView');
-};
-document.getElementById('btnBackToLobby').onclick = () => showView('lobbyView');
+});
+bindEvent('btnBackToLobby', 'onclick', () => showView('lobbyView'));
 
-document.getElementById('adminAddForm').onsubmit = async (e) => {
+bindEvent('adminAddForm', 'onsubmit', async (e) => {
   e.preventDefault();
   if (!currentUser?.is_admin) return;
-  const username = document.getElementById('admName').value.trim();
-  const pin = document.getElementById('admPin').value.trim();
-  const file = document.getElementById('admPhoto').files[0];
-  const hunter_line = document.getElementById('admHunter').value.trim();
-  const victim_line = document.getElementById('admVictim').value.trim();
+  const username = document.getElementById('admName')?.value.trim() || '';
+  const pin = document.getElementById('admPin')?.value.trim() || '';
+  const file = document.getElementById('admPhoto')?.files[0];
+  const hunter_line = document.getElementById('admHunter')?.value.trim() || '';
+  const victim_line = document.getElementById('admVictim')?.value.trim() || '';
   const goal_line = document.getElementById('admGoal')?.value.trim() || 'Home sweet home!';
   const win_line = document.getElementById('admWin')?.value.trim() || 'Bow down to the King!';
   const lose_line = document.getElementById('admLose')?.value.trim() || 'Rigged dice! Rematch!';
@@ -565,7 +608,7 @@ document.getElementById('adminAddForm').onsubmit = async (e) => {
   await sb.from('players').insert([{ username, pin, avatar_url, hunter_line, victim_line, goal_line, win_line, lose_line }]);
   e.target.reset();
   await refreshPlayers();
-};
+});
 
 function renderAdminRoster() {
   const box = document.getElementById('adminRosterList');
@@ -597,10 +640,10 @@ function renderAdminRoster() {
   });
 }
 
-document.getElementById('selfUpdateForm').onsubmit = async (e) => {
+bindEvent('selfUpdateForm', 'onsubmit', async (e) => {
   e.preventDefault();
   const updates = {};
-  const file = document.getElementById('updPhoto').files[0];
+  const file = document.getElementById('updPhoto')?.files[0];
   const h = document.getElementById('updHunter')?.value.trim();
   const v = document.getElementById('updVictim')?.value.trim();
   const g = document.getElementById('updGoal')?.value.trim();
@@ -617,12 +660,13 @@ document.getElementById('selfUpdateForm').onsubmit = async (e) => {
   const { data } = await sb.from('players').update(updates).eq('id', currentUser.id).select().single();
   if (data) {
     currentUser = data;
-    document.getElementById('navAvatar').src = data.avatar_url;
+    const navAvatar = document.getElementById('navAvatar');
+    if (navAvatar) navAvatar.src = data.avatar_url;
     populateEditDrawerFields(data);
     await refreshPlayers();
     alert('All sentences & photo saved!');
   }
-};
+});
 
 // --- 5. PRESENCE HEARTBEAT & ROOM-FIRST LOBBY ---
 function forceLogoutDuplicate() {
@@ -633,12 +677,18 @@ function forceLogoutDuplicate() {
 
 function startPresenceHeartbeat() {
   if (heartbeatTimer) clearInterval(heartbeatTimer);
+  let sessionColumnAvailable = true;
+
   const ping = async () => {
     if (!currentUser) return;
-    const { data } = await sb.from('players').select('session_token').eq('id', currentUser.id).single();
-    if (data?.session_token && data.session_token !== getMySessionToken()) {
-      forceLogoutDuplicate();
-      return;
+    if (sessionColumnAvailable) {
+      const { data, error } = await sb.from('players').select('session_token').eq('id', currentUser.id).single();
+      if (error) {
+        sessionColumnAvailable = false;
+      } else if (data?.session_token && data.session_token !== getMySessionToken()) {
+        forceLogoutDuplicate();
+        return;
+      }
     }
     await sb.from('players').update({ last_seen: new Date().toISOString() }).eq('id', currentUser.id);
   };
@@ -719,7 +769,8 @@ function renderActiveRooms() {
       </button>
       ${canDeleteRoom(room.host_id) ? `<button class="btn-sm danger" data-del-room="${room.room_code}">🗑️ Delete Room</button>` : ''}
     `;
-    div.querySelector('[data-enter]').onclick = () => joinExistingRoom(room.room_code);
+    const enterBtn = div.querySelector('[data-enter]');
+    if (enterBtn) enterBtn.onclick = () => joinExistingRoom(room.room_code);
     const delBtn = div.querySelector('[data-del-room]');
     if (delBtn) delBtn.onclick = () => deleteRoom(room.room_code);
     list.appendChild(div);
@@ -734,10 +785,10 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
   };
 });
 
-document.getElementById('btnNewRoomModal').onclick = async () => {
+bindEvent('btnNewRoomModal', 'onclick', async () => {
   const customName = prompt('Enter Room Name (e.g. Squad Room):', 'Squad Room') || 'Squad Room';
   await createNewRoom(customName);
-};
+});
 
 async function createNewRoom(customName = 'Squad Room') {
   const code = 'RM-' + Math.floor(100 + Math.random() * 900);
@@ -794,9 +845,10 @@ async function joinExistingRoom(code) {
 function enterRoom(code, name, hostId) {
   activeRoomCode = code;
   roomHostId = hostId || roomHostId;
-  document.getElementById('noRoomGateway').classList.add('hidden');
-  document.getElementById('currentRoomPanel').classList.remove('hidden');
-  document.getElementById('roomTitleDisplay').textContent = `${name} — Code: ${code}`;
+  document.getElementById('noRoomGateway')?.classList.add('hidden');
+  document.getElementById('currentRoomPanel')?.classList.remove('hidden');
+  const titleEl = document.getElementById('roomTitleDisplay');
+  if (titleEl) titleEl.textContent = `${name} — Code: ${code}`;
   subscribeRoom(code);
   renderSeats();
   updateDeleteRoomButton();
@@ -817,10 +869,10 @@ async function exitRoomLocally() {
   roomHostId = null;
   gameState = null;
   seats = [];
-  document.getElementById('podiumOverlay').classList.add('hidden');
-  document.getElementById('clashOverlay').classList.add('hidden');
-  document.getElementById('currentRoomPanel').classList.add('hidden');
-  document.getElementById('noRoomGateway').classList.remove('hidden');
+  document.getElementById('podiumOverlay')?.classList.add('hidden');
+  document.getElementById('clashOverlay')?.classList.add('hidden');
+  document.getElementById('currentRoomPanel')?.classList.add('hidden');
+  document.getElementById('noRoomGateway')?.classList.remove('hidden');
   showView('lobbyView');
   await refreshPlayers();
   await refreshRooms();
@@ -850,7 +902,11 @@ async function deleteRoom(code) {
   }
   if (!confirm(`Delete room ${code}? Everyone inside will be removed.`)) return;
 
-  await sb.rpc('release_room_players', { target_room: code });
+  try {
+    await sb.rpc('release_room_players', { target_room: code });
+  } catch {
+    await sb.from('players').update({ active_room_code: null }).eq('active_room_code', code);
+  }
   const { error } = await sb.from('game_rooms').delete().eq('room_code', code);
   if (error) return alert('Could not delete room: ' + error.message);
 
@@ -864,15 +920,19 @@ async function deleteRoom(code) {
   }
 }
 
-document.getElementById('btnDeleteRoom').onclick = () => {
+bindEvent('btnDeleteRoom', 'onclick', () => {
   if (activeRoomCode) deleteRoom(activeRoomCode);
-};
+});
 
-document.getElementById('btnLeaveRoom').onclick = async () => {
+bindEvent('btnLeaveRoom', 'onclick', async () => {
   if (!activeRoomCode) return;
-  await sb.rpc('release_room_players', { target_room: activeRoomCode });
+  try {
+    await sb.rpc('release_room_players', { target_room: activeRoomCode });
+  } catch {
+    await sb.from('players').update({ active_room_code: null }).eq('id', currentUser?.id);
+  }
   await exitRoomLocally();
-};
+});
 
 function subscribeRoom(code) {
   if (activeRoomChannel) sb.removeChannel(activeRoomChannel);
@@ -890,7 +950,7 @@ function subscribeRoom(code) {
       gameState.players.forEach(pl => {
         if (pl.playerId && pl.playerId !== currentUser?.id) addSavedFriendId(pl.playerId);
       });
-      document.getElementById('podiumOverlay').classList.add('hidden');
+      document.getElementById('podiumOverlay')?.classList.add('hidden');
       await initMatchArenaUI();
     })
     .on('broadcast', { event: 'dice_rolled' }, ({ payload }) => {
@@ -939,7 +999,6 @@ function subscribeRoom(code) {
       seats.forEach(s => {
         if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
       });
-      // Only used to bootstrap a late joiner. Never overwrites a running game.
       if (room.status === 'playing' && room.game_state?.players && !gameState) {
         gameState = room.game_state;
         gameState.turnId = gameState.turnId || 0;
@@ -1030,7 +1089,6 @@ function renderSeats() {
     seatedIds.includes(p.id)
   );
 
-  // Track colors claimed by active seats so other seats cannot pick a taken color
   const takenColorMap = {};
   seats.forEach((s, i) => {
     if (s.type !== 'off') {
@@ -1044,7 +1102,6 @@ function renderSeats() {
     const avail = getPlayerAvailability(selectedPlayer);
     const isBusyConflict = seat.type === 'human' && selectedPlayer && avail.state === 'busy';
 
-    // Exclusive color dropdown: disables colors already chosen by another seat
     const colorOptionsHtml = palette.map((c, cIdx) => {
       const takenBySeatIdx = takenColorMap[cIdx];
       const isTakenByOther = takenBySeatIdx !== undefined && takenBySeatIdx !== idx;
@@ -1197,24 +1254,25 @@ function renderWinProbabilities() {
 }
 
 // --- 8. IN-GAME PUBLIC & PRIVATE CHAT ---
-document.getElementById('btnToggleComms').onclick = () => {
+bindEvent('btnToggleComms', 'onclick', () => {
   const drawer = document.getElementById('commsDrawer');
+  if (!drawer) return;
   drawer.classList.toggle('hidden');
   if (!drawer.classList.contains('hidden')) {
     unreadChatCount = 0;
-    document.getElementById('chatUnreadBadge').classList.add('hidden');
-    document.getElementById('chatTextInput').focus();
+    document.getElementById('chatUnreadBadge')?.classList.add('hidden');
+    document.getElementById('chatTextInput')?.focus();
   }
-};
+});
 
-document.getElementById('btnCloseComms').onclick = () => {
-  document.getElementById('commsDrawer').classList.add('hidden');
-};
+bindEvent('btnCloseComms', 'onclick', () => {
+  document.getElementById('commsDrawer')?.classList.add('hidden');
+});
 
-document.getElementById('chatScopeSelect').onchange = (e) => {
+bindEvent('chatScopeSelect', 'onchange', (e) => {
   const isPrivate = e.target.value === 'private';
-  document.getElementById('chatRecipientSelect').classList.toggle('hidden', !isPrivate);
-};
+  document.getElementById('chatRecipientSelect')?.classList.toggle('hidden', !isPrivate);
+});
 
 function populateChatRecipients() {
   const sel = document.getElementById('chatRecipientSelect');
@@ -1227,15 +1285,15 @@ function populateChatRecipients() {
   sel.innerHTML = humans.map(h => `<option value="${h.playerId}">To: ${h.username}</option>`).join('');
 }
 
-document.getElementById('chatSendForm').onsubmit = (e) => {
+bindEvent('chatSendForm', 'onsubmit', (e) => {
   e.preventDefault();
   const input = document.getElementById('chatTextInput');
-  const text = input.value.trim();
+  const text = input?.value.trim() || '';
   if (!text || !currentUser) return;
 
-  const scope = document.getElementById('chatScopeSelect').value;
+  const scope = document.getElementById('chatScopeSelect')?.value || 'public';
   const recipientSel = document.getElementById('chatRecipientSelect');
-  const toId = scope === 'private' ? recipientSel.value : null;
+  const toId = scope === 'private' ? recipientSel?.value : null;
   const toName = scope === 'private'
     ? (gameState?.players.find(p => p.playerId === toId)?.username || 'Friend')
     : 'Everyone';
@@ -1256,8 +1314,8 @@ document.getElementById('chatSendForm').onsubmit = (e) => {
 
   broadcastRoomEvent('room_chat', msgPayload);
   appendChatMessageToUI(msgPayload, true);
-  input.value = '';
-};
+  if (input) input.value = '';
+});
 
 function receiveChatMessage(payload) {
   if (payload.scope === 'private' && payload.toId !== currentUser?.id && payload.fromId !== currentUser?.id) {
@@ -1269,8 +1327,10 @@ function receiveChatMessage(payload) {
   if (drawer && drawer.classList.contains('hidden')) {
     unreadChatCount += 1;
     const badge = document.getElementById('chatUnreadBadge');
-    badge.textContent = unreadChatCount;
-    badge.classList.remove('hidden');
+    if (badge) {
+      badge.textContent = unreadChatCount;
+      badge.classList.remove('hidden');
+    }
   }
 }
 
@@ -1298,7 +1358,7 @@ function escapeHtml(str) {
 }
 
 // --- 9. LIVE WEBRTC AUDIO VOICE CALL ---
-document.getElementById('btnJoinVoice').onclick = async () => {
+bindEvent('btnJoinVoice', 'onclick', async () => {
   if (!activeRoomCode) {
     alert('Voice call is available inside multiplayer rooms!');
     return;
@@ -1315,18 +1375,19 @@ document.getElementById('btnJoinVoice').onclick = async () => {
   } catch (err) {
     alert('Microphone permission denied or unavailable: ' + err.message);
   }
-};
+});
 
-document.getElementById('btnMuteVoice').onclick = () => {
+bindEvent('btnMuteVoice', 'onclick', () => {
   if (!localAudioStream) return;
   isMicMuted = !isMicMuted;
   localAudioStream.getAudioTracks().forEach(track => { track.enabled = !isMicMuted; });
-  document.getElementById('btnMuteVoice').textContent = isMicMuted ? '🔇 Unmute' : '🔊 Mute';
-};
+  const muteBtn = document.getElementById('btnMuteVoice');
+  if (muteBtn) muteBtn.textContent = isMicMuted ? '🔇 Unmute' : '🔊 Mute';
+});
 
-document.getElementById('btnLeaveVoice').onclick = () => {
+bindEvent('btnLeaveVoice', 'onclick', () => {
   leaveVoiceCall();
-};
+});
 
 function leaveVoiceCall() {
   if (localAudioStream) {
@@ -1349,10 +1410,10 @@ function updateVoiceUI(isConnected) {
 
   if (!dot) return;
   dot.className = `voice-dot ${isConnected ? 'live' : 'offline'}`;
-  txt.textContent = isConnected ? 'Voice Live' : 'Voice Off';
-  btnJoin.classList.toggle('hidden', isConnected);
-  btnMute.classList.toggle('hidden', !isConnected);
-  btnLeave.classList.toggle('hidden', !isConnected);
+  if (txt) txt.textContent = isConnected ? 'Voice Live' : 'Voice Off';
+  btnJoin?.classList.toggle('hidden', isConnected);
+  btnMute?.classList.toggle('hidden', !isConnected);
+  btnLeave?.classList.toggle('hidden', !isConnected);
 }
 
 function createPeerConnection(remotePeerId) {
@@ -1434,7 +1495,6 @@ function clearTurnTimers() {
   turnTimers = [];
 }
 
-// Runs fn only if the turn has not advanced since scheduling (no stale timer ever fires)
 function afterDelay(ms, fn) {
   if (!gameState) return;
   const stamp = gameState.turnId;
@@ -1449,8 +1509,6 @@ function bumpTurnId() {
   gameState.turnId = (gameState.turnId || 0) + 1;
 }
 
-// Accepts a remote game state only if it is not older than ours.
-// Never swaps the gameState object in the middle of a token hop animation.
 function applyRemoteState(incoming) {
   if (!incoming || !gameState) return;
   const incomingId = incoming.turnId || 0;
@@ -1540,7 +1598,8 @@ async function initMatchArenaUI() {
   lastLandedTurnIdx = null;
   await preloadAvatars();
   populateChatRecipients();
-  document.getElementById('chatMessagesBox').innerHTML = '';
+  const chatBox = document.getElementById('chatMessagesBox');
+  if (chatBox) chatBox.innerHTML = '';
   showView('gameView');
   renderCornerDice();
   renderWinProbabilities();
@@ -1548,7 +1607,7 @@ async function initMatchArenaUI() {
   startTurnWatchdog();
 }
 
-document.getElementById('btnStartMatch').onclick = async () => {
+bindEvent('btnStartMatch', 'onclick', async () => {
   if (!activeRoomCode) {
     return alert('Create or enter a room first!');
   }
@@ -1561,7 +1620,6 @@ document.getElementById('btnStartMatch').onclick = async () => {
     if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
   });
 
-  // Sort clockwise by chosen board color corner so board coordinates & turn order match chosen colors
   activeSeats.sort((a, b) => (a.colorIndex ?? a.seatIndex) - (b.colorIndex ?? b.seatIndex));
   const palette = boardMode === 6 ? COLORS_6 : COLORS_4;
   const trackTotal = boardMode === 6 ? 78 : 52;
@@ -1604,13 +1662,13 @@ document.getElementById('btnStartMatch').onclick = async () => {
     })
   };
 
-  document.getElementById('podiumOverlay').classList.add('hidden');
+  document.getElementById('podiumOverlay')?.classList.add('hidden');
   await initMatchArenaUI();
 
   broadcastRoomEvent('match_started', { gameState });
   syncRoomState();
   checkBotTurn();
-};
+});
 
 async function preloadAvatars() {
   for (const p of gameState.players) {
@@ -1635,7 +1693,6 @@ function handleCornerDieTap(playerIdx) {
   if (playerIdx !== gameState.turnIdx) return;
   if (!isMyTurnToAct()) return;
 
-  // Self-recovery: if waitingForMove is stuck true with 0 valid moves, unlock or advance turn
   if (gameState.waitingForMove && !gameState.isRolling && !gameState.isAnimatingMove) {
     const p = gameState.players[gameState.turnIdx];
     const validMoves = getMovableTokens(p, p.lastDice);
@@ -1668,7 +1725,7 @@ function replayRemoteDiceRoll(turnIdx, finalRoll, dryYardRolls) {
 
   setTimeout(() => {
     clearInterval(cycleInterval);
-    if (!gameState || gameState.turnId !== stamp) return;   // state moved on, ignore
+    if (!gameState || gameState.turnId !== stamp) return;
     gameState.isRolling = false;
     p.lastDice = finalRoll;
     if (typeof dryYardRolls === 'number') p.dryYardRolls = dryYardRolls;
@@ -1685,7 +1742,6 @@ function triggerDiceRoll(isBotAction = false) {
   const p = gameState.players[turnIdx];
   const roll = rollWithPityRule(p);
 
-  // Silently update Pity-6 counter: increment if all tokens in yard & roll != 6; reset to 0 on 6
   const allInYardBeforeRoll = p.tokens.every(pos => pos === -1);
   if (roll === 6) {
     p.dryYardRolls = 0;
@@ -1708,7 +1764,7 @@ function triggerDiceRoll(isBotAction = false) {
 
   setTimeout(() => {
     clearInterval(cycleInterval);
-    if (!gameState || gameState.turnId !== turnId) return;   // state replaced/advanced meanwhile
+    if (!gameState || gameState.turnId !== turnId) return;
     gameState.isRolling = false;
     p.lastDice = roll;
     lastLandedTurnIdx = turnIdx;
@@ -1735,7 +1791,6 @@ function triggerDiceRoll(isBotAction = false) {
       return;
     }
 
-    // Lock waitingForMove immediately so rapid clicks cannot trigger a second roll
     gameState.waitingForMove = true;
     renderCornerDice();
 
@@ -1915,7 +1970,6 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
     const globalTile = (p.startOffset + newPos) % gameState.trackTotal;
     if (!SAFE_TILES.includes(globalTile)) {
       gameState.players.forEach((victim, victimPlayerIdx) => {
-        // Never compare object references: gameState can be replaced by JSON from other clients
         if (victimPlayerIdx === hunterIdx || victim.seatIndex === p.seatIndex) return;
         victim.tokens.forEach((vPos, vIdx) => {
           if (vPos < 0 || vPos >= gameState.trackTotal - 1) return;
@@ -1923,7 +1977,7 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
           if (vGlobal !== globalTile) return;
 
           const coords = getBaseTileCoords(victim, vIdx);
-          victim.tokens[vIdx] = -1;                 // synchronous, before any broadcast or DB save
+          victim.tokens[vIdx] = -1;
           captured.push({ victim, coords });
         });
       });
@@ -1936,7 +1990,6 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
     knifeStab = { x: captured[0].coords.x, y: captured[0].coords.y, startTime: performance.now() };
     setTimeout(() => { knifeStab = null; }, 600);
 
-    // Only the player who made the move announces the clash; everyone else shows it from the event
     if (!isRemoteReplay) {
       const victim = captured[0].victim;
       broadcastRoomEvent('capture_clash', { hunterSeat: p.seatIndex, victimSeat: victim.seatIndex });
@@ -1980,43 +2033,51 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
 function showGoalToast(player) {
   const toast = document.getElementById('goalToast');
   if (!toast) return;
-  document.getElementById('goalToastImg').src = player.avatar_url;
-  document.getElementById('goalToastName').textContent = `🏁 ${player.username} reached Destination! (+1 Extra Throw)`;
-  document.getElementById('goalToastQuote').textContent = `"${player.goal_line}"`;
+  const img = document.getElementById('goalToastImg');
+  const name = document.getElementById('goalToastName');
+  const quote = document.getElementById('goalToastQuote');
+  if (img) img.src = player.avatar_url;
+  if (name) name.textContent = `🏁 ${player.username} reached Destination! (+1 Extra Throw)`;
+  if (quote) quote.textContent = `"${player.goal_line}"`;
   toast.classList.remove('hidden');
   setTimeout(() => toast.classList.add('hidden'), 2600);
 }
 
 function triggerVictoryPodium(winner) {
-  document.getElementById('winAvatar').src = winner.avatar_url;
-  document.getElementById('winName').textContent = `👑 ${winner.username} (${winner.colorName})`;
-  document.getElementById('winQuote').textContent = `"${winner.win_line}"`;
+  const winAv = document.getElementById('winAvatar');
+  const winNm = document.getElementById('winName');
+  const winQt = document.getElementById('winQuote');
+  if (winAv) winAv.src = winner.avatar_url;
+  if (winNm) winNm.textContent = `👑 ${winner.username} (${winner.colorName})`;
+  if (winQt) winQt.textContent = `"${winner.win_line}"`;
 
   const losersBox = document.getElementById('losersList');
-  losersBox.innerHTML = '';
-  gameState.players.filter(pl => pl.seatIndex !== winner.seatIndex).forEach(loser => {
-    const div = document.createElement('div');
-    div.className = 'loser-item';
-    div.innerHTML = `
-      <img src="${loser.avatar_url}" alt="${loser.username}" />
-      <strong>😭 ${loser.username}</strong>
-      <small class="red-text">"${loser.lose_line}"</small>
-    `;
-    losersBox.appendChild(div);
-  });
+  if (losersBox) {
+    losersBox.innerHTML = '';
+    gameState.players.filter(pl => pl.seatIndex !== winner.seatIndex).forEach(loser => {
+      const div = document.createElement('div');
+      div.className = 'loser-item';
+      div.innerHTML = `
+        <img src="${loser.avatar_url}" alt="${loser.username}" />
+        <strong>😭 ${loser.username}</strong>
+        <small class="red-text">"${loser.lose_line}"</small>
+      `;
+      losersBox.appendChild(div);
+    });
+  }
 
-  document.getElementById('podiumOverlay').classList.remove('hidden');
+  document.getElementById('podiumOverlay')?.classList.remove('hidden');
 }
 
-document.getElementById('btnPodiumExit').onclick = () => {
-  document.getElementById('podiumOverlay').classList.add('hidden');
+bindEvent('btnPodiumExit', 'onclick', () => {
+  document.getElementById('podiumOverlay')?.classList.add('hidden');
   clearTurnTimers();
   pendingRemoteState = null;
   if (animLoopId) cancelAnimationFrame(animLoopId);
   if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
   gameState = null;
   showView('lobbyView');
-};
+});
 
 function nextTurn() {
   if (!gameState) return;
@@ -2043,27 +2104,35 @@ function checkBotTurn() {
 }
 
 function triggerDualBanterClash(hunter, victim) {
-  // Guard: a player can never "kill" themselves
   if (!hunter || !victim || hunter.seatIndex === victim.seatIndex) return;
 
-  document.getElementById('clashHunterImg').src = hunter.avatar_url;
-  document.getElementById('clashHunterName').textContent = hunter.username;
-  document.getElementById('clashHunterQuote').textContent = `"${hunter.hunter_line}"`;
+  const hImg = document.getElementById('clashHunterImg');
+  const hName = document.getElementById('clashHunterName');
+  const hQuote = document.getElementById('clashHunterQuote');
+  const vImg = document.getElementById('clashVictimImg');
+  const vName = document.getElementById('clashVictimName');
+  const vQuote = document.getElementById('clashVictimQuote');
 
-  document.getElementById('clashVictimImg').src = victim.avatar_url;
-  document.getElementById('clashVictimName').textContent = victim.username;
-  document.getElementById('clashVictimQuote').textContent = `"${victim.victim_line}"`;
+  if (hImg) hImg.src = hunter.avatar_url;
+  if (hName) hName.textContent = hunter.username;
+  if (hQuote) hQuote.textContent = `"${hunter.hunter_line}"`;
+
+  if (vImg) vImg.src = victim.avatar_url;
+  if (vName) vName.textContent = victim.username;
+  if (vQuote) vQuote.textContent = `"${victim.victim_line}"`;
 
   const headline = document.getElementById('clashHeadline');
   if (headline) headline.textContent = `${hunter.username} killed ${victim.username}!`;
 
   const overlay = document.getElementById('clashOverlay');
-  overlay.classList.remove('hidden');
-  clearTimeout(triggerDualBanterClash._hideTimer);
-  triggerDualBanterClash._hideTimer = setTimeout(() => overlay.classList.add('hidden'), 3000);
+  if (overlay) {
+    overlay.classList.remove('hidden');
+    clearTimeout(triggerDualBanterClash._hideTimer);
+    triggerDualBanterClash._hideTimer = setTimeout(() => overlay.classList.add('hidden'), 3000);
+  }
 }
 
-// --- 11. DESIGNATED CORNER DICE SQUARES (OPAQUE, NO BADGE, NEVER BLANK) ---
+// --- 11. DESIGNATED CORNER DICE SQUARES ---
 function renderCornerDice() {
   const layer = document.getElementById('diceLayer');
   if (!layer || !gameState) return;
@@ -2103,7 +2172,7 @@ function renderCornerDice() {
 
 // --- 12. BOARD DRAWING & GROUPED MULTI-TOKEN CLUSTERING ---
 const canvas = document.getElementById('ludoCanvas');
-const ctx = canvas.getContext('2d');
+const ctx = canvas ? canvas.getContext('2d') : null;
 
 const TRACK_15x15 = [
   [1,6],[2,6],[3,6],[4,6],[5,6],
@@ -2135,6 +2204,7 @@ const YARDS_15x15 = {
 };
 
 function drawClassic4Board() {
+  if (!ctx) return;
   const S = 50;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, 750, 750);
@@ -2227,6 +2297,7 @@ function getHexStarTrackPoints() {
 const TRACK_HEX_78 = getHexStarTrackPoints();
 
 function drawHex6Board() {
+  if (!ctx) return;
   const cx = 375, cy = 375;
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, 0, 750, 750);
@@ -2386,29 +2457,32 @@ function computeClusteredTokens() {
   return result;
 }
 
-canvas.onclick = (e) => {
-  if (!gameState || !gameState.waitingForMove || gameState.isAnimatingMove) return;
-  if (!isMyTurnToAct()) return;
+if (canvas) {
+  canvas.onclick = (e) => {
+    if (!gameState || !gameState.waitingForMove || gameState.isAnimatingMove) return;
+    if (!isMyTurnToAct()) return;
 
-  const p = gameState.players[gameState.turnIdx];
-  const rect = canvas.getBoundingClientRect();
-  const scale = canvas.width / rect.width;
-  const mx = (e.clientX - rect.left) * scale;
-  const my = (e.clientY - rect.top) * scale;
+    const p = gameState.players[gameState.turnIdx];
+    const rect = canvas.getBoundingClientRect();
+    const scale = canvas.width / rect.width;
+    const mx = (e.clientX - rect.left) * scale;
+    const my = (e.clientY - rect.top) * scale;
 
-  const movable = getMovableTokens(p, p.lastDice);
-  const clustered = computeClusteredTokens();
+    const movable = getMovableTokens(p, p.lastDice);
+    const clustered = computeClusteredTokens();
 
-  for (const idx of movable) {
-    const item = clustered.find(c => c.p === p && c.tIdx === idx);
-    if (item && Math.hypot(mx - item.x, my - item.y) < 28) {
-      initiateTokenMove(idx);
-      break;
+    for (const idx of movable) {
+      const item = clustered.find(c => c.p === p && c.tIdx === idx);
+      if (item && Math.hypot(mx - item.x, my - item.y) < 28) {
+        initiateTokenMove(idx);
+        break;
+      }
     }
-  }
-};
+  };
+}
 
 function startBoardAnimationLoop() {
+  if (!ctx) return;
   if (animLoopId) cancelAnimationFrame(animLoopId);
 
   function frame(now) {
@@ -2519,7 +2593,7 @@ function startBoardAnimationLoop() {
   animLoopId = requestAnimationFrame(frame);
 }
 
-document.getElementById('btnExitGame').onclick = () => {
+bindEvent('btnExitGame', 'onclick', () => {
   if (animLoopId) cancelAnimationFrame(animLoopId);
   if (turnWatchdogTimer) clearInterval(turnWatchdogTimer);
   clearTurnTimers();
@@ -2527,4 +2601,4 @@ document.getElementById('btnExitGame').onclick = () => {
   leaveVoiceCall();
   gameState = null;
   showView('lobbyView');
-};
+});
