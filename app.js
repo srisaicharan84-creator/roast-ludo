@@ -1308,19 +1308,34 @@ function startTurnWatchdog() {
   let stuckTicks = 0;
   turnWatchdogTimer = setInterval(() => {
     if (!gameState) return;
+    const active = gameState.players[gameState.turnIdx];
+
     if (gameState.isRolling || gameState.isAnimatingMove) {
       stuckTicks++;
-      if (stuckTicks >= 4) {
+      if (stuckTicks >= 3) {
         gameState.isRolling = false;
         gameState.isAnimatingMove = false;
+        gameState.waitingForMove = false;
         stuckTicks = 0;
         renderCornerDice();
         checkBotTurn();
       }
+    } else if (active && active.isBot && amIHostOrOffline()) {
+      stuckTicks++;
+      if (stuckTicks >= 3) {
+        stuckTicks = 0;
+        if (gameState.waitingForMove) {
+          const movable = getMovableTokens(active, active.lastDice);
+          if (movable.length > 0) initiateTokenMove(chooseSmartBotToken(active, movable, active.lastDice));
+          else nextTurn();
+        } else {
+          triggerDiceRoll(true);
+        }
+      }
     } else {
       stuckTicks = 0;
     }
-  }, 2500);
+  }, 2000);
 }
 
 async function initMatchArenaUI() {
@@ -1414,9 +1429,22 @@ function isTokenOnSafeStar(player, tokenPos) {
 }
 
 function handleCornerDieTap(playerIdx) {
-  if (!gameState || gameState.waitingForMove || gameState.isRolling || gameState.isAnimatingMove) return;
+  if (!gameState) return;
   if (playerIdx !== gameState.turnIdx) return;
   if (!isMyTurnToAct()) return;
+
+  // Self-recovery: if waitingForMove is stuck true with 0 valid moves, unlock or advance turn
+  if (gameState.waitingForMove && !gameState.isRolling && !gameState.isAnimatingMove) {
+    const p = gameState.players[gameState.turnIdx];
+    const validMoves = getMovableTokens(p, p.lastDice);
+    if (validMoves.length === 0) {
+      gameState.waitingForMove = false;
+      nextTurn();
+    }
+    return;
+  }
+
+  if (gameState.isRolling || gameState.isAnimatingMove) return;
   triggerDiceRoll(false);
 }
 
@@ -1485,7 +1513,9 @@ function triggerDiceRoll(isBotAction = false) {
       gameState.consecutiveSixes += 1;
       if (gameState.consecutiveSixes === 3) {
         gameState.consecutiveSixes = 0;
-        setTimeout(nextTurn, 700);
+        setTimeout(() => {
+          if (gameState && gameState.turnIdx === turnIdx) nextTurn();
+        }, 700);
         return;
       }
     } else {
@@ -1494,28 +1524,38 @@ function triggerDiceRoll(isBotAction = false) {
 
     const movable = getMovableTokens(p, roll);
     if (movable.length === 0) {
-      if (roll === 6) setTimeout(checkBotTurn, 650);
-      else setTimeout(nextTurn, 700);
+      if (roll === 6) {
+        setTimeout(() => {
+          if (gameState && gameState.turnIdx === turnIdx) checkBotTurn();
+        }, 650);
+      } else {
+        setTimeout(() => {
+          if (gameState && gameState.turnIdx === turnIdx) nextTurn();
+        }, 700);
+      }
       return;
     }
 
-    if (allInYardBeforeRoll && roll === 6) {
-      setTimeout(() => initiateTokenMove(movable[0]), 250);
-      return;
-    }
-
-    const distinctMovablePositions = new Set(movable.map(idx => p.tokens[idx]));
-    if (movable.length === 1 || distinctMovablePositions.size === 1) {
-      setTimeout(() => initiateTokenMove(movable[0]), 250);
-      return;
-    }
-
+    // Lock waitingForMove immediately so rapid clicks cannot trigger a second roll
     gameState.waitingForMove = true;
     renderCornerDice();
+
+    const distinctMovablePositions = new Set(movable.map(idx => p.tokens[idx]));
+    if ((allInYardBeforeRoll && roll === 6) || movable.length === 1 || distinctMovablePositions.size === 1) {
+      setTimeout(() => {
+        if (gameState && gameState.turnIdx === turnIdx && gameState.waitingForMove) {
+          initiateTokenMove(movable[0]);
+        }
+      }, 280);
+      return;
+    }
+
     if (p.isBot) {
       setTimeout(() => {
-        const bestToken = chooseSmartBotToken(p, movable, roll);
-        initiateTokenMove(bestToken);
+        if (gameState && gameState.turnIdx === turnIdx && gameState.waitingForMove) {
+          const bestToken = chooseSmartBotToken(p, movable, roll);
+          initiateTokenMove(bestToken);
+        }
       }, 550);
     }
   }, 900);
@@ -1702,6 +1742,7 @@ function finalizeTokenLanding(p, tokenIdx, roll, isRemoteReplay = false) {
   }
 
   renderWinProbabilities();
+  renderCornerDice();
   if (!isRemoteReplay) syncRoomState();
 
   if (p.tokens.every(t => t === homeGoal)) {
