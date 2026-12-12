@@ -1,4 +1,4 @@
-const SUPABASE_URL = 'https://ywqwixrvglpmjeshaase.supabase.co';
+const SUPABASE_URL = '[https://ywqwixrvglpmjeshaase.supabase.co](https://ywqwixrvglpmjeshaase.supabase.co)';
 const SUPABASE_ANON_KEY = 'sb_publishable_PQOxOJzC1RufAkLmFozx8A_SC1-AqYh';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -78,10 +78,10 @@ const RTC_CONFIG = {
   ]
 };
 
-// Roll with Pity-6 Mercy Rule: after 5 dry rolls while all 4 tokens are in home yard, 6th roll forces 6
+// Silent Pity-6 Mercy Rule: after 5 dry rolls while all 4 tokens are in home yard, 6th roll forces 6
 function rollWithPityRule(player) {
   const allInYard = player.tokens.every(pos => pos === -1);
-  if (allInYard && (player.dryYardRolls || 0) >= 5) {
+  if (allInYard && (player.dryYardRolls || 0) >= 8) {
     return 6;
   }
   const arr = new Uint32Array(1);
@@ -447,7 +447,7 @@ document.getElementById('btnWhatsappInvite').onclick = () => {
   const msg = activeRoomCode
     ? `🎲 Join my Roast Ludo Royale room (${activeRoomCode})! Log in or create your token here: ${link}`
     : `🎲 Come play Roast Ludo Royale with our squad! Create your photo token & join here: ${link}`;
-  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank');
+  window.open(`[https://wa.me/?text=$](https://wa.me/?text=$){encodeURIComponent(msg)}`, '_blank');
 };
 
 function setupRealtimeInvites() {
@@ -878,7 +878,7 @@ function renderSeats() {
     const avail = getPlayerAvailability(selectedPlayer);
     const isBusyConflict = seat.type === 'human' && selectedPlayer && avail.state === 'busy';
 
-    // Exclusive color dropdown: hides/disables colors already chosen by another seat
+    // Exclusive color dropdown: disables colors already chosen by another seat
     const colorOptionsHtml = palette.map((c, cIdx) => {
       const takenBySeatIdx = takenColorMap[cIdx];
       const isTakenByOther = takenBySeatIdx !== undefined && takenBySeatIdx !== idx;
@@ -931,7 +931,6 @@ function renderSeats() {
       `}
     `;
 
-    // Exclusive color selection handler
     card.querySelector('.seat-color').onchange = async (e) => {
       const chosenColorIdx = Number(e.target.value);
       const conflictSeat = seats.find((s, i) => i !== idx && s.type !== 'off' && s.colorIndex === chosenColorIdx);
@@ -940,7 +939,6 @@ function renderSeats() {
         renderSeats();
         return;
       }
-      // Swap color with any inactive 'off' seat holding that color so every seat stays unique
       const offHolder = seats.find((s, i) => i !== idx && s.type === 'off' && s.colorIndex === chosenColorIdx);
       if (offHolder) {
         offHolder.colorIndex = seat.colorIndex;
@@ -953,7 +951,6 @@ function renderSeats() {
     card.querySelector('.seat-type').onchange = async (e) => {
       seat.type = e.target.value;
       if (seat.type !== 'off') {
-        // Ensure this newly activated seat doesn't collide with another active seat's color
         const takenByOther = seats.some((s, i) => i !== idx && s.type !== 'off' && s.colorIndex === seat.colorIndex);
         if (takenByOther) {
           for (let c = 0; c < boardMode; c++) {
@@ -1264,7 +1261,7 @@ async function handleRtcSignal(payload) {
   }
 }
 
-// --- 10. MULTIPLAYER TURN LOCK, PITY-6 RULE, HUNTER-KILLER BOTS & GAME ENGINE ---
+// --- 10. MULTIPLAYER TURN LOCK, SILENT PITY-6 RULE, HUNTER-KILLER BOTS & GAME ENGINE ---
 function isMyTurnToAct() {
   if (!gameState) return false;
   const active = gameState.players[gameState.turnIdx];
@@ -1405,7 +1402,7 @@ function triggerDiceRoll(isBotAction = false) {
   const p = gameState.players[turnIdx];
   const roll = rollWithPityRule(p);
 
-  // Update Pity-6 counter: increment if all tokens in yard & roll != 6; reset to 0 on 6
+  // Silently update Pity-6 counter: increment if all tokens in yard & roll != 6; reset to 0 on 6
   const allInYardBeforeRoll = p.tokens.every(pos => pos === -1);
   if (roll === 6) {
     p.dryYardRolls = 0;
@@ -1747,7 +1744,7 @@ function triggerDualBanterClash(hunter, victim) {
   setTimeout(() => overlay.classList.add('hidden'), 3000);
 }
 
-// --- 11. DESIGNATED CORNER DICE SQUARES (NEVER BLANK/BLACK) ---
+// --- 11. DESIGNATED CORNER DICE SQUARES (NO BADGE, NEVER BLANK/BLACK) ---
 function renderCornerDice() {
   const layer = document.getElementById('diceLayer');
   if (!layer || !gameState) return;
@@ -1768,18 +1765,8 @@ function renderCornerDice() {
     slot.style.top = pos.top;
     slot.style.borderColor = p.color;
 
-    // Always render the pip die face for every player so no corner ever looks like a blank black box
     const dieVal = (p.lastDice >= 1 && p.lastDice <= 6) ? p.lastDice : 1;
-    let html = renderPipDieHTML(dieVal, isTurn && gameState.isRolling, justLanded);
-
-    // Show Pity-6 countdown pill when all 4 tokens are in yard
-    const allInYard = p.tokens.every(t => t === -1);
-    if (allInYard && (p.dryYardRolls || 0) > 0) {
-      const leftToSix = Math.max(1, 6 - p.dryYardRolls);
-      html += `<span class="pity-badge">${leftToSix === 1 ? '🎯 6 NEXT!' : `6 in ≤${leftToSix}`}</span>`;
-    }
-
-    slot.innerHTML = html;
+    slot.innerHTML = renderPipDieHTML(dieVal, isTurn && gameState.isRolling, justLanded);
 
     if (isTurn) {
       if (canTap) {
