@@ -2,21 +2,21 @@ const SUPABASE_URL = 'https://ywqwixrvglpmjeshaase.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_PQOxOJzC1RufAkLmFozx8A_SC1-AqYh';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-// Clockwise color order starting ALWAYS with Red
+// Clockwise color palette (index corresponds to board corner/arm)
 const COLORS_4 = [
-  { name: 'Red', hex: '#dc2626' },
-  { name: 'Green', hex: '#16a34a' },
-  { name: 'Yellow', hex: '#eab308' },
-  { name: 'Blue', hex: '#2563eb' }
+  { name: 'Red', hex: '#dc2626', dot: '🔴' },
+  { name: 'Green', hex: '#16a34a', dot: '🟢' },
+  { name: 'Yellow', hex: '#eab308', dot: '🟡' },
+  { name: 'Blue', hex: '#2563eb', dot: '🔵' }
 ];
 
 const COLORS_6 = [
-  { name: 'Red', hex: '#dc2626' },
-  { name: 'Green', hex: '#16a34a' },
-  { name: 'Blue', hex: '#2563eb' },
-  { name: 'Purple', hex: '#9333ea' },
-  { name: 'Olive', hex: '#65a30d' },
-  { name: 'Pink', hex: '#db2777' }
+  { name: 'Red', hex: '#dc2626', dot: '🔴' },
+  { name: 'Green', hex: '#16a34a', dot: '🟢' },
+  { name: 'Blue', hex: '#2563eb', dot: '🔵' },
+  { name: 'Purple', hex: '#9333ea', dot: '🟣' },
+  { name: 'Olive', hex: '#65a30d', dot: '🫒' },
+  { name: 'Pink', hex: '#db2777', dot: '🩷' }
 ];
 
 const DICE_POSITIONS_4 = [
@@ -64,6 +64,7 @@ let pendingInviteRoomCode = new URLSearchParams(window.location.search).get('roo
 let animLoopId = null;
 let jumpingToken = null;
 let knifeStab = null;
+let lastLandedTurnIdx = null;
 
 // Chat & WebRTC Audio Call states
 let unreadChatCount = 0;
@@ -77,24 +78,31 @@ const RTC_CONFIG = {
   ]
 };
 
-function rollUnpredictableDie() {
+// Roll with Pity-6 Mercy Rule: after 5 dry rolls while all 4 tokens are in home yard, 6th roll forces 6
+function rollWithPityRule(player) {
+  const allInYard = player.tokens.every(pos => pos === -1);
+  if (allInYard && (player.dryYardRolls || 0) >= 5) {
+    return 6;
+  }
   const arr = new Uint32Array(1);
   window.crypto.getRandomValues(arr);
   return (arr[0] % 6) + 1;
 }
 
-function renderPipDieHTML(value, isRolling = false) {
-  const dots = PIP_PATTERNS[value] || [4];
+function renderPipDieHTML(value, isRolling = false, justLanded = false) {
+  const safeVal = (value >= 1 && value <= 6) ? value : 1;
+  const dots = PIP_PATTERNS[safeVal] || [4];
   let cells = '';
   for (let i = 0; i < 9; i++) {
     if (dots.includes(i)) {
-      const isRed = value === 1 || value === 6;
+      const isRed = safeVal === 1 || safeVal === 6;
       cells += `<span class="pip ${isRed ? 'red-pip' : ''}"></span>`;
     } else {
       cells += `<span></span>`;
     }
   }
-  return `<div class="pip-die ${isRolling ? 'rolling' : ''}">${cells}</div>`;
+  const cls = isRolling ? 'rolling' : (justLanded ? 'landed-pop' : '');
+  return `<div class="pip-die ${cls}">${cells}</div>`;
 }
 
 (function initPage() {
@@ -680,7 +688,7 @@ async function joinExistingRoom(code) {
   const { data } = await sb.from('game_rooms').select('*').eq('room_code', code).single();
   if (!data) return alert('Room closed or not found.');
   boardMode = data.board_mode;
-  seats = data.seats || [];
+  seats = normalizeSeatsColors(data.seats || [], boardMode);
   roomHostId = data.host_id;
 
   seats.forEach(s => {
@@ -750,7 +758,7 @@ function subscribeRoom(code) {
     })
     .on('broadcast', { event: 'dice_rolled' }, ({ payload }) => {
       if (!gameState) return;
-      replayRemoteDiceRoll(payload.turnIdx, payload.roll);
+      replayRemoteDiceRoll(payload.turnIdx, payload.roll, payload.dryYardRolls);
     })
     .on('broadcast', { event: 'token_moved' }, ({ payload }) => {
       if (!gameState) return;
@@ -779,7 +787,7 @@ function subscribeRoom(code) {
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'game_rooms', filter: `room_code=eq.${code}` }, async payload => {
       const room = payload.new;
-      seats = room.seats;
+      seats = normalizeSeatsColors(room.seats || [], room.board_mode || boardMode);
       seats.forEach(s => {
         if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
       });
@@ -808,23 +816,38 @@ async function syncRoomState() {
   }).eq('room_code', activeRoomCode);
 }
 
-// --- 6. ROOM SEAT CONFIGURATOR ---
+// --- 6. ROOM SEAT & EXCLUSIVE COLOR CONFIGURATOR ---
+function normalizeSeatsColors(rawSeats, mode) {
+  const used = new Set();
+  return rawSeats.map((s, idx) => {
+    let cIdx = typeof s.colorIndex === 'number' ? s.colorIndex : idx;
+    if (cIdx < 0 || cIdx >= mode || used.has(cIdx)) {
+      for (let i = 0; i < mode; i++) {
+        if (!used.has(i)) { cIdx = i; break; }
+      }
+    }
+    used.add(cIdx);
+    return { ...s, seatIndex: idx, colorIndex: cIdx };
+  });
+}
+
 function initSeatsForNewRoom() {
   const knownFriends = getKnownFriendsList();
 
   seats = Array.from({ length: boardMode }, (_, idx) => {
     if (idx === 0 && currentUser) {
-      return { seatIndex: 0, type: 'human', playerId: currentUser.id };
+      return { seatIndex: 0, colorIndex: 0, type: 'human', playerId: currentUser.id };
     }
     const friend = knownFriends[idx - 1];
     if (friend) {
       return {
         seatIndex: idx,
+        colorIndex: idx,
         type: 'bot',
         playerId: friend.id
       };
     }
-    return { seatIndex: idx, type: 'off', playerId: null };
+    return { seatIndex: idx, colorIndex: idx, type: 'off', playerId: null };
   });
 }
 
@@ -841,13 +864,32 @@ function renderSeats() {
     seatedIds.includes(p.id)
   );
 
+  // Track colors claimed by active seats so other seats cannot pick a taken color
+  const takenColorMap = {};
+  seats.forEach((s, i) => {
+    if (s.type !== 'off') {
+      takenColorMap[s.colorIndex] = i;
+    }
+  });
+
   seats.forEach((seat, idx) => {
-    const color = palette[idx];
+    const color = palette[seat.colorIndex] || palette[idx];
     const selectedPlayer = allPlayers.find(p => p.id === seat.playerId);
     const avail = getPlayerAvailability(selectedPlayer);
     const isBusyConflict = seat.type === 'human' && selectedPlayer && avail.state === 'busy';
 
-    const optionsHtml = [
+    // Exclusive color dropdown: hides/disables colors already chosen by another seat
+    const colorOptionsHtml = palette.map((c, cIdx) => {
+      const takenBySeatIdx = takenColorMap[cIdx];
+      const isTakenByOther = takenBySeatIdx !== undefined && takenBySeatIdx !== idx;
+      if (isTakenByOther) {
+        const owner = allPlayers.find(pl => pl.id === seats[takenBySeatIdx].playerId);
+        return `<option value="${cIdx}" disabled>${c.dot} ${c.name} (Taken${owner ? ' by ' + owner.username : ''})</option>`;
+      }
+      return `<option value="${cIdx}" ${seat.colorIndex === cIdx ? 'selected' : ''}>${c.dot} ${c.name}</option>`;
+    }).join('');
+
+    const playerOptionsHtml = [
       `<option value="">-- Select Friend --</option>`,
       ...selectablePool.map(p => {
         const st = getPlayerAvailability(p);
@@ -863,17 +905,20 @@ function renderSeats() {
 
     card.innerHTML = `
       <div class="row-between">
-        <strong>Seat ${idx + 1} (${color.name}) ${idx === 0 ? '👑 Starts' : ''}</strong>
-        <select class="seat-type">
-          <option value="human" ${seat.type === 'human' ? 'selected' : ''}>👤 Live Friend</option>
-          <option value="bot" ${seat.type === 'bot' ? 'selected' : ''}>🤖 Friend's Bot</option>
-          <option value="off" ${seat.type === 'off' ? 'selected' : ''}>🚫 Empty</option>
-        </select>
+        <strong>Seat ${idx + 1} ${idx === 0 ? '👑' : ''}</strong>
+        <div class="seat-controls-row">
+          <select class="seat-color" title="Choose exclusive color">${colorOptionsHtml}</select>
+          <select class="seat-type">
+            <option value="human" ${seat.type === 'human' ? 'selected' : ''}>👤 Human</option>
+            <option value="bot" ${seat.type === 'bot' ? 'selected' : ''}>🤖 Bot</option>
+            <option value="off" ${seat.type === 'off' ? 'selected' : ''}>🚫 Off</option>
+          </select>
+        </div>
       </div>
       ${seat.type === 'off' ? `<p class="sub" style="margin:6px 0;">Empty seat (Invite a friend or choose Bot)</p>` : `
         <div class="row-between">
           ${selectedPlayer ? `<img class="seat-preview" src="${selectedPlayer.avatar_url}" alt="" />` : ''}
-          <select class="seat-player">${optionsHtml}</select>
+          <select class="seat-player">${playerOptionsHtml}</select>
         </div>
         ${isBusyConflict ? `
           <div class="conflict-banner">
@@ -886,10 +931,41 @@ function renderSeats() {
       `}
     `;
 
+    // Exclusive color selection handler
+    card.querySelector('.seat-color').onchange = async (e) => {
+      const chosenColorIdx = Number(e.target.value);
+      const conflictSeat = seats.find((s, i) => i !== idx && s.type !== 'off' && s.colorIndex === chosenColorIdx);
+      if (conflictSeat) {
+        alert('That color is already taken by another player!');
+        renderSeats();
+        return;
+      }
+      // Swap color with any inactive 'off' seat holding that color so every seat stays unique
+      const offHolder = seats.find((s, i) => i !== idx && s.type === 'off' && s.colorIndex === chosenColorIdx);
+      if (offHolder) {
+        offHolder.colorIndex = seat.colorIndex;
+      }
+      seat.colorIndex = chosenColorIdx;
+      await syncRoomState();
+      renderSeats();
+    };
+
     card.querySelector('.seat-type').onchange = async (e) => {
       seat.type = e.target.value;
-      if (seat.type !== 'off' && !seat.playerId && selectablePool[0]) {
-        seat.playerId = selectablePool[0].id;
+      if (seat.type !== 'off') {
+        // Ensure this newly activated seat doesn't collide with another active seat's color
+        const takenByOther = seats.some((s, i) => i !== idx && s.type !== 'off' && s.colorIndex === seat.colorIndex);
+        if (takenByOther) {
+          for (let c = 0; c < boardMode; c++) {
+            if (!seats.some((s, i) => i !== idx && s.type !== 'off' && s.colorIndex === c)) {
+              seat.colorIndex = c;
+              break;
+            }
+          }
+        }
+        if (!seat.playerId && selectablePool[0]) {
+          seat.playerId = selectablePool[0].id;
+        }
       }
       await syncRoomState();
       renderSeats();
@@ -1188,7 +1264,7 @@ async function handleRtcSignal(payload) {
   }
 }
 
-// --- 10. MULTIPLAYER TURN LOCK, HUNTER-KILLER BOTS & GAME ENGINE ---
+// --- 10. MULTIPLAYER TURN LOCK, PITY-6 RULE, HUNTER-KILLER BOTS & GAME ENGINE ---
 function isMyTurnToAct() {
   if (!gameState) return false;
   const active = gameState.players[gameState.turnIdx];
@@ -1205,6 +1281,7 @@ function amIHostOrOffline() {
 }
 
 async function initMatchArenaUI() {
+  lastLandedTurnIdx = null;
   await preloadAvatars();
   populateChatRecipients();
   document.getElementById('chatMessagesBox').innerHTML = '';
@@ -1227,7 +1304,8 @@ document.getElementById('btnStartMatch').onclick = async () => {
     if (s.playerId && s.playerId !== currentUser?.id) addSavedFriendId(s.playerId);
   });
 
-  activeSeats.sort((a, b) => a.seatIndex - b.seatIndex);
+  // Sort clockwise by chosen board color corner so board coordinates & turn order match chosen colors
+  activeSeats.sort((a, b) => (a.colorIndex ?? a.seatIndex) - (b.colorIndex ?? b.seatIndex));
   const palette = boardMode === 6 ? COLORS_6 : COLORS_4;
   const trackTotal = boardMode === 6 ? 78 : 52;
   const stepGap = 13;
@@ -1241,13 +1319,15 @@ document.getElementById('btnStartMatch').onclick = async () => {
     isRolling: false,
     isAnimatingMove: false,
     players: activeSeats.map((s) => {
+      const cIdx = typeof s.colorIndex === 'number' ? s.colorIndex : s.seatIndex;
       const profile = allPlayers.find(p => p.id === s.playerId) || allPlayers[0];
       return {
-        seatIndex: s.seatIndex,
+        seatIndex: cIdx,
+        colorIndex: cIdx,
         playerId: profile.id,
         isBot: s.type === 'bot',
-        colorName: palette[s.seatIndex].name,
-        color: palette[s.seatIndex].hex,
+        colorName: palette[cIdx].name,
+        color: palette[cIdx].hex,
         username: s.type === 'bot' ? `${profile.username} (BOT)` : profile.username,
         avatar_url: profile.avatar_url,
         hunter_line: profile.hunter_line || 'Back to spawn!',
@@ -1255,8 +1335,9 @@ document.getElementById('btnStartMatch').onclick = async () => {
         goal_line: profile.goal_line || 'Safe in the destination!',
         win_line: profile.win_line || 'Undisputed Ludo Champion!',
         lose_line: profile.lose_line || 'Rigged dice! Rematch!',
-        startOffset: s.seatIndex * stepGap,
+        startOffset: cIdx * stepGap,
         lastDice: 1,
+        dryYardRolls: 0,
         tokens: [-1, -1, -1, -1]
       };
     })
@@ -1295,46 +1376,61 @@ function handleCornerDieTap(playerIdx) {
   triggerDiceRoll(false);
 }
 
-function replayRemoteDiceRoll(turnIdx, finalRoll) {
+function replayRemoteDiceRoll(turnIdx, finalRoll, dryYardRolls) {
   gameState.turnIdx = turnIdx;
   const p = gameState.players[turnIdx];
   if (!p) return;
 
+  lastLandedTurnIdx = null;
   gameState.isRolling = true;
   renderCornerDice();
 
   const cycleInterval = setInterval(() => {
     p.lastDice = Math.floor(Math.random() * 6) + 1;
     renderCornerDice();
-  }, 85);
+  }, 75);
 
   setTimeout(() => {
     clearInterval(cycleInterval);
     gameState.isRolling = false;
     p.lastDice = finalRoll;
+    if (typeof dryYardRolls === 'number') p.dryYardRolls = dryYardRolls;
+    lastLandedTurnIdx = turnIdx;
     renderCornerDice();
-  }, 1000);
+  }, 900);
 }
 
 function triggerDiceRoll(isBotAction = false) {
   const turnIdx = gameState.turnIdx;
   const p = gameState.players[turnIdx];
-  const roll = rollUnpredictableDie();
+  const roll = rollWithPityRule(p);
 
-  broadcastRoomEvent('dice_rolled', { turnIdx, roll });
+  // Update Pity-6 counter: increment if all tokens in yard & roll != 6; reset to 0 on 6
+  const allInYardBeforeRoll = p.tokens.every(pos => pos === -1);
+  if (roll === 6) {
+    p.dryYardRolls = 0;
+  } else if (allInYardBeforeRoll) {
+    p.dryYardRolls = (p.dryYardRolls || 0) + 1;
+  } else {
+    p.dryYardRolls = 0;
+  }
 
+  broadcastRoomEvent('dice_rolled', { turnIdx, roll, dryYardRolls: p.dryYardRolls });
+
+  lastLandedTurnIdx = null;
   gameState.isRolling = true;
   renderCornerDice();
 
   const cycleInterval = setInterval(() => {
     p.lastDice = Math.floor(Math.random() * 6) + 1;
     renderCornerDice();
-  }, 85);
+  }, 75);
 
   setTimeout(() => {
     clearInterval(cycleInterval);
     gameState.isRolling = false;
     p.lastDice = roll;
+    lastLandedTurnIdx = turnIdx;
     renderCornerDice();
 
     if (!isBotAction && !isMyTurnToAct()) return;
@@ -1358,8 +1454,7 @@ function triggerDiceRoll(isBotAction = false) {
       return;
     }
 
-    const allInYard = p.tokens.every(pos => pos === -1);
-    if (allInYard && roll === 6) {
+    if (allInYardBeforeRoll && roll === 6) {
       setTimeout(() => initiateTokenMove(movable[0]), 250);
       return;
     }
@@ -1377,7 +1472,7 @@ function triggerDiceRoll(isBotAction = false) {
         initiateTokenMove(bestToken);
       }, 550);
     }
-  }, 1000);
+  }, 900);
 }
 
 function getMovableTokens(player, roll) {
@@ -1620,6 +1715,7 @@ document.getElementById('btnPodiumExit').onclick = () => {
 };
 
 function nextTurn() {
+  lastLandedTurnIdx = null;
   gameState.consecutiveSixes = 0;
   gameState.turnIdx = (gameState.turnIdx + 1) % gameState.players.length;
   gameState.waitingForMove = false;
@@ -1651,7 +1747,7 @@ function triggerDualBanterClash(hunter, victim) {
   setTimeout(() => overlay.classList.add('hidden'), 3000);
 }
 
-// --- 11. DESIGNATED CORNER DICE SQUARES ---
+// --- 11. DESIGNATED CORNER DICE SQUARES (NEVER BLANK/BLACK) ---
 function renderCornerDice() {
   const layer = document.getElementById('diceLayer');
   if (!layer || !gameState) return;
@@ -1660,23 +1756,39 @@ function renderCornerDice() {
   const coordsList = gameState.boardMode === 6 ? DICE_POSITIONS_6 : DICE_POSITIONS_4;
 
   gameState.players.forEach((p, idx) => {
-    const pos = coordsList[p.seatIndex];
+    const cornerIdx = typeof p.colorIndex === 'number' ? p.colorIndex : (p.seatIndex ?? idx);
+    const pos = coordsList[cornerIdx] || coordsList[idx % coordsList.length];
     const isTurn = idx === gameState.turnIdx;
-    const canTap = isTurn && isMyTurnToAct();
+    const canTap = isTurn && isMyTurnToAct() && !gameState.isRolling && !gameState.waitingForMove && !gameState.isAnimatingMove;
+    const justLanded = isTurn && lastLandedTurnIdx === idx && !gameState.isRolling;
 
     const slot = document.createElement('div');
-    slot.className = `corner-die-slot ${isTurn ? 'active-slot' : ''}`;
+    slot.className = `corner-die-slot ${isTurn ? 'active-slot' : ''} ${canTap ? 'can-tap-slot' : ''}`;
     slot.style.left = pos.left;
     slot.style.top = pos.top;
     slot.style.borderColor = p.color;
 
+    // Always render the pip die face for every player so no corner ever looks like a blank black box
+    const dieVal = (p.lastDice >= 1 && p.lastDice <= 6) ? p.lastDice : 1;
+    let html = renderPipDieHTML(dieVal, isTurn && gameState.isRolling, justLanded);
+
+    // Show Pity-6 countdown pill when all 4 tokens are in yard
+    const allInYard = p.tokens.every(t => t === -1);
+    if (allInYard && (p.dryYardRolls || 0) > 0) {
+      const leftToSix = Math.max(1, 6 - p.dryYardRolls);
+      html += `<span class="pity-badge">${leftToSix === 1 ? '🎯 6 NEXT!' : `6 in ≤${leftToSix}`}</span>`;
+    }
+
+    slot.innerHTML = html;
+
     if (isTurn) {
-      slot.innerHTML = renderPipDieHTML(p.lastDice, gameState.isRolling);
       if (canTap) {
         slot.onclick = () => handleCornerDieTap(idx);
       } else {
         slot.style.cursor = 'not-allowed';
       }
+    } else {
+      slot.style.cursor = 'default';
     }
 
     layer.appendChild(slot);
@@ -1879,16 +1991,17 @@ function drawHex6Board() {
 
 function getBaseTileCoords(player, tokenIdx) {
   const pos = player.tokens[tokenIdx];
+  const cornerIdx = typeof player.colorIndex === 'number' ? player.colorIndex : player.seatIndex;
 
   if (gameState.boardMode === 4) {
     const S = 50;
     if (pos === -1) {
-      const [gx, gy] = YARDS_15x15[player.seatIndex][tokenIdx];
+      const [gx, gy] = YARDS_15x15[cornerIdx][tokenIdx];
       return { x: gx * S + S / 2, y: gy * S + S / 2 };
     }
     if (pos >= 51) {
       const laneStep = Math.min(5, pos - 51);
-      const [gx, gy] = HOME_LANES_15x15[player.seatIndex][laneStep];
+      const [gx, gy] = HOME_LANES_15x15[cornerIdx][laneStep];
       return { x: gx * S + S / 2, y: gy * S + S / 2 };
     }
     const globalTile = (player.startOffset + pos) % 52;
@@ -1896,7 +2009,7 @@ function getBaseTileCoords(player, tokenIdx) {
     return { x: gx * S + S / 2, y: gy * S + S / 2 };
   } else {
     const cx = 375, cy = 375;
-    const angle = (player.seatIndex * 60 - 150) * Math.PI / 180;
+    const angle = (cornerIdx * 60 - 150) * Math.PI / 180;
     if (pos === -1) {
       const yardAngle = angle + Math.PI / 6;
       const yx = cx + Math.cos(yardAngle) * 265;
